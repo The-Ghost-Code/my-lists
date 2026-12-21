@@ -1,15 +1,11 @@
-import { createState } from './model.js';
+import { createState, familyStorageKey, migrateState, useFamily } from './model.js';
 
 export const storageKey = 'my-lists.v1';
 
-export function readState() {
-  const raw = localStorage.getItem(storageKey);
-  if (raw === null) return createState();
-  const state = JSON.parse(raw);
-  if (state.version !== 1 || !Array.isArray(state.children) || !Array.isArray(state.chores) || !state.days || !state.rewards) {
-    throw Error('My Lists could not read the saved data.');
-  }
-  return state;
+export function readState(storage = localStorage) {
+  const raw = storage.getItem(storageKey);
+  const state = raw === null ? createState() : migrateState(JSON.parse(raw));
+  return useFamily(state, JSON.parse(storage.getItem(familyStorageKey)));
 }
 
 export function saveChange(change) {
@@ -17,7 +13,8 @@ export function saveChange(change) {
   return navigator.locks.request(storageKey, () => {
     const state = readState();
     const result = change(state);
-    localStorage.setItem(storageKey, JSON.stringify(state));
+    const { family, ...lists } = state;
+    localStorage.setItem(storageKey, JSON.stringify(lists));
     return { state, result };
   });
 }

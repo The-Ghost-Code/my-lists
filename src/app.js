@@ -1,7 +1,9 @@
 import {
-  addDays, approveReward, assignChore, createState, dayView, formatDate, getRoutine,
-  localDate, markPaid, removeChore, rewardHistory, setCompletion, setDayStatus,
-  setGoal, updateRoutine, weekStart, weekView,
+  addDays, addListItem, approveReward, assignChore, createPersonalList, createState,
+  dayView, familyPeople, familyStorageKey, formatDate, getRoutine, localDate,
+  markPaid, removeChore, removeListItem, rewardHistory, setCompletion, setDayStatus,
+  setGoal, setListItemDone, showExampleProfiles, updateRoutine,
+  visibleChildren, weekStart, weekView,
 } from './model.js';
 import { readState, saveChange, storageKey } from './store.js';
 import { avatars, icon, taskIcons } from './icons.js';
@@ -13,7 +15,8 @@ const currency = new Intl.NumberFormat('en-US', { style: 'currency', currency: '
 let state;
 let storageError;
 let childId = 'milo';
-let parentTab = 'routines';
+let listOwnerId;
+let parentTab = location.hash === '#family' ? 'family' : 'routines';
 let routineType = 'school';
 let editingRoutine;
 let correctionDate = localDate();
@@ -21,7 +24,11 @@ let selectedWeek = weekStart(correctionDate);
 let renderedDate;
 let noticeTimer;
 
-const isParent = () => location.hash === '#parents';
+const isParent = () => ['#parents', '#family'].includes(location.hash);
+const isLists = () => location.hash === '#lists';
+const homeHubFamilyUrl = location.pathname.startsWith('/lists/')
+  ? '/?view=family'
+  : 'https://the-ghost-code.github.io/home-hub-app/?view=family';
 const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 })[char]);
@@ -48,10 +55,15 @@ function announce(message, error = false) {
   noticeTimer = setTimeout(() => { notice.textContent = ''; }, 4200);
 }
 
-function childPicker() {
-  return `<div class="child-picker" role="group" aria-label="Choose a child">${state.children.map(child =>
-    `<button type="button" data-action="child" data-id="${child.id}" aria-pressed="${child.id === childId}">${avatar(child)}<span>${escape(child.name)}</span></button>`
+function personPicker(people, selected, action, label) {
+  if (!people.length) return '';
+  return `<div class="child-picker" role="group" aria-label="${label}">${people.map(person =>
+    `<button type="button" data-action="${action}" data-id="${escape(person.id)}" aria-pressed="${person.id === selected}">${avatar(person)}<span>${escape(person.name)}</span></button>`
   ).join('')}</div>`;
+}
+
+function childPicker() {
+  return personPicker(visibleChildren(state), childId, 'child', 'Choose a child');
 }
 
 function taskRow(task, date, correction = false) {
@@ -85,7 +97,7 @@ function weekCard(week, child) {
       <div><h2 id="week-heading">My stars</h2><p>${inRange(week)}</p></div>
     </div>
     <div class="week-total"><strong>${week.stars}</strong> <span>/ ${week.target} stars</span></div>
-    <progress class="week-progress" value="${Math.min(week.stars, week.target)}" max="${week.target}" aria-label="${child.name}’s weekly star goal"></progress>
+    <progress class="week-progress" value="${Math.min(week.stars, week.target)}" max="${week.target}" aria-label="${escape(child.name)}’s weekly star goal"></progress>
     <ol class="week-days" aria-label="Stars by day">${week.days.map(day => {
       const name = formatDate(day.date, { weekday: 'short' });
       const status = day.star ? 'star earned' : day.status === 'excused' ? 'excused' : day.future ? 'upcoming' : 'no star';
@@ -93,17 +105,23 @@ function weekCard(week, child) {
         <span class="day-star">${day.status === 'excused' ? '–' : starIcon()}</span><span>${name}</span></li>`;
     }).join('')}</ol>
     <p class="week-message">${week.earned ? 'You reached your goal!' : `${week.target - week.stars} more ${week.target - week.stars === 1 ? 'star' : 'stars'} to your weekly goal!`}</p>
+    ${week.amount === null ? '' : `<p class="reward-amount"><span>Weekly reward</span><strong>${money(week.amount)}</strong></p>`}
   </section>`;
 }
 
 function renderToday(child, today) {
+  if (!child) return `<section class="panel empty-today">
+    <h1>Today</h1><p>Add a child to give them a daily checklist.</p>
+    <a class="button primary" href="#family">Manage family</a>
+  </section>`;
   const day = dayView(state, child.id, today);
   const week = weekView(state, child.id, today, today);
   const taskCount = day.routine.length + day.extras.length;
   const doneCount = [...day.routine, ...day.extras].filter(task => task.done).length;
   const subheading = day.star ? 'You earned your star for today!' :
     day.status === 'excused' ? 'Today is excused. You can still check off your tasks.' :
-    day.required ? 'Finish your star tasks to earn today’s star.' : 'Check off your tasks as you go.';
+    day.required ? 'Finish your star tasks to earn today’s star.' :
+      taskCount ? 'Check off your tasks as you go.' : 'Your parent can set up your routine in Parent view.';
   return `<div class="page-top">
     <div class="date-line">${icon('today')} <span>${formatDate(today, { weekday: 'long', month: 'long', day: 'numeric' })}</span></div>
     ${childPicker()}
@@ -116,6 +134,7 @@ function renderToday(child, today) {
     </div>
     ${starArt()}
   </section>
+  ${state.family ? '' : '<div class="setup-banner"><div><strong>Ready for your own checklists?</strong><p>Add parents and kids to make My Lists yours.</p></div><a class="button secondary" href="#family">Set up your family</a></div>'}
   <div class="today-grid">
     <section class="checklist" aria-labelledby="task-heading">
       <div class="section-heading">
@@ -132,8 +151,62 @@ function renderToday(child, today) {
 }
 
 const parentTabs = [
-  ['routines', 'Routines'], ['chores', 'Extra chores'], ['rewards', 'Stars & rewards'],
+  ['family', 'Family'], ['routines', 'Routines'], ['chores', 'Extra chores'], ['rewards', 'Stars & rewards'],
 ];
+
+function familyMemberRow(person) {
+  const id = escape(person.id);
+  return `<li class="person-row">${avatar(person)}<strong>${escape(person.name)}</strong>
+    <button class="button secondary" type="button" data-action="open-lists" data-id="${id}">Lists<span class="sr-only"> for ${escape(person.name)}</span></button>
+  </li>`;
+}
+
+function renderFamily() {
+  if (!state.family) return `<section class="panel family-setup">
+    <div class="panel-heading"><h2>Set up your family in HomeHub</h2><p>Add parents and kids there. Their profiles will appear here in the same browser.</p></div>
+    <a class="button primary" href="${homeHubFamilyUrl}">Open HomeHub Family</a>
+  </section>`;
+  const children = visibleChildren(state);
+  return `<section class="panel family-setup">
+      <div class="panel-heading"><h2>${escape(state.family.name)}</h2><p>Open a family member’s lists or manage the roster in HomeHub.</p></div>
+      <a class="button primary" href="${homeHubFamilyUrl}">Manage family in HomeHub</a>
+      <h3>Parents</h3>
+      <ul class="people-list">${state.family.members.filter(member => member.role === 'parent').map(familyMemberRow).join('')}</ul>
+      <h3>Kids</h3>
+      ${children.length ? `<ul class="people-list">${children.map(familyMemberRow).join('')}</ul>` : '<p class="empty">Add a child to set up their routines and rewards.</p>'}
+      <label class="check-field example-setting"><input type="checkbox" data-example-profiles ${state.showExamples ? 'checked' : ''}> Show Milo and Juniper</label>
+    </section>`;
+}
+
+function renderPersonalLists(person) {
+  const lists = state.personalLists.filter(list => list.ownerId === person.id);
+  return `<div class="page-top parent-top">
+    <div><h1>Personal lists</h1><p>Checklists for ${escape(person.name)}.</p></div>
+    ${personPicker(familyPeople(state), person.id, 'list-owner', 'Choose a list owner')}
+  </div>
+  <section class="panel new-list">
+    <h2>Create a list</h2>
+    <form data-form="list">
+      <label>List name<input name="title" placeholder="Library books" maxlength="60" required></label>
+      <button class="button primary" type="submit">${icon('plus')} Create list</button>
+    </form>
+  </section>
+  ${lists.length ? `<div class="parent-grid personal-lists">${lists.map(list => {
+    const id = escape(list.id);
+    return `<section class="panel">
+      <div class="panel-heading"><h2>${escape(list.title)}</h2>
+      <p>${list.items.filter(item => item.done).length} of ${list.items.length} items done</p></div>
+      ${list.items.length ? `<ul class="personal-items">${list.items.map(item => `<li>
+        <label class="check-field"><input type="checkbox" data-list-item="${escape(item.id)}" data-id="${id}" ${item.done ? 'checked' : ''}><span>${escape(item.label)}</span></label>
+        <button type="button" class="button quiet icon-button" data-action="remove-list-item" data-id="${id}" data-item="${escape(item.id)}" aria-label="Remove ${escape(item.label)}">${icon('close')}</button>
+      </li>`).join('')}</ul>` : ''}
+      <form class="item-form" data-form="list-item" data-id="${id}">
+        <label>New item<input name="label" maxlength="100" required></label>
+        <button class="button secondary" type="submit">${icon('plus')} Add item</button>
+      </form>
+    </section>`;
+  }).join('')}</div>` : '<p class="empty">This person has no lists yet.</p>'}`;
+}
 
 function routineFields(task, index) {
   return `<fieldset class="routine-item" data-routine-item data-id="${escape(task.id)}">
@@ -264,30 +337,39 @@ function renderRewards(today) {
 }
 
 function renderParent(today) {
-  const content = parentTab === 'routines' ? renderRoutines(today) :
-    parentTab === 'chores' ? renderChores(today) : renderRewards(today);
-  return `<div class="page-top parent-top"><div><h1>Parent view</h1><p>Manage routines, extra chores, and rewards.</p></div>${childPicker()}</div>
+  const tab = childId ? parentTab : 'family';
+  const content = tab === 'family' ? renderFamily() : tab === 'routines' ? renderRoutines(today) :
+    tab === 'chores' ? renderChores(today) : renderRewards(today);
+  return `<div class="page-top parent-top"><div><h1>Parent view</h1><p>Manage routines, extra chores, and rewards.</p></div>${tab === 'family' ? '' : childPicker()}</div>
     <nav class="parent-nav" aria-label="Parent sections">${parentTabs.map(([id, label]) =>
-      `<button type="button" data-action="parent-tab" data-id="${id}" aria-pressed="${parentTab === id}">${label}</button>`).join('')}</nav>
+      `<button type="button" data-action="parent-tab" data-id="${id}" aria-pressed="${tab === id}" ${!childId && id !== 'family' ? 'disabled' : ''}>${label}</button>`).join('')}</nav>
     ${content}
-    <p class="local-note">Fictional profiles · Saved in this browser</p>`;
+    <p class="local-note">${state.family ? '' : 'Example profiles · '}Saved in this browser</p>`;
 }
 
 function render() {
   const active = document.activeElement;
-  const focusIdentity = ['task', 'action', 'correctionDate'].find(key => active?.dataset[key] !== undefined);
+  const focusIdentity = ['task', 'listItem', 'action', 'correctionDate', 'exampleProfiles'].find(key => active?.dataset[key] !== undefined);
   const activeValue = active?.dataset[focusIdentity];
   const activeId = active?.dataset.id;
+  const activeItem = active?.dataset.item;
   renderedDate = localDate();
   if (correctionDate > renderedDate) correctionDate = renderedDate;
-  const child = state.children.find(item => item.id === childId);
-  navigation.innerHTML = `<a href="#today" ${isParent() ? '' : 'aria-current="page"'}>${icon('today')} Today</a>
+  const children = visibleChildren(state);
+  const child = children.find(item => item.id === childId) ?? children[0];
+  childId = child?.id;
+  const people = familyPeople(state);
+  const person = people.find(item => item.id === listOwnerId) ?? child ?? people[0];
+  listOwnerId = person?.id;
+  navigation.innerHTML = `<a href="#today" ${isParent() || isLists() ? '' : 'aria-current="page"'}>${icon('today')} Today</a>
+    <a href="#lists" ${isLists() ? 'aria-current="page"' : ''}>${icon('list')} Lists</a>
     <a href="#parents" ${isParent() ? 'aria-current="page"' : ''}>${icon('settings')} Parent view</a>`;
   main.innerHTML = storageError ? `<section class="panel"><h1>My Lists</h1><p role="alert">${storageError}</p></section>` :
-    isParent() ? renderParent(renderedDate) : renderToday(child, renderedDate);
+    isParent() ? renderParent(renderedDate) : isLists() ? renderPersonalLists(person) : renderToday(child, renderedDate);
   if (focusIdentity && active !== document.activeElement) {
-    [...main.querySelectorAll('[data-task], [data-action], [data-correction-date]')].find(element =>
-      element.dataset[focusIdentity] === activeValue && element.dataset.id === activeId)?.focus({ preventScroll: true });
+    [...main.querySelectorAll('[data-task], [data-list-item], [data-action], [data-correction-date], [data-example-profiles]')].find(element =>
+      element.dataset[focusIdentity] === activeValue && element.dataset.id === activeId &&
+      element.dataset.item === activeItem)?.focus({ preventScroll: true });
   }
 }
 
@@ -332,7 +414,13 @@ main.addEventListener('click', event => {
   const today = localDate();
   const selectedChild = childId;
   const time = new Date().toISOString();
-  if (action === 'child') { childId = id; editingRoutine = undefined; }
+  if (action === 'child') { childId = id; listOwnerId = id; editingRoutine = undefined; }
+  if (action === 'list-owner') listOwnerId = id;
+  if (action === 'open-lists') {
+    listOwnerId = id;
+    location.hash = '#lists';
+    return;
+  }
   if (action === 'parent-tab') { parentTab = id; editingRoutine = undefined; }
   if (action === 'routine-type') { routineType = id; editingRoutine = undefined; }
   if (action === 'edit-routine') {
@@ -351,6 +439,10 @@ main.addEventListener('click', event => {
   if (action === 'approve') return commit(draft => approveReward(draft, selectedChild, week, today, time), 'Reward approved.');
   if (action === 'paid') return commit(draft => markPaid(draft, selectedChild, id, time), 'Payment recorded.');
   if (action === 'remove-chore') return commit(draft => removeChore(draft, selectedChild, id), 'Chore removed.');
+  if (action === 'remove-list-item') {
+    const owner = listOwnerId;
+    return commit(draft => removeListItem(draft, owner, id, button.dataset.item), 'Item removed.');
+  }
   render();
   if (action === 'add-routine' || action === 'edit-routine') {
     const fields = main.querySelectorAll('[data-routine-item] [name=label]');
@@ -361,6 +453,18 @@ main.addEventListener('click', event => {
 main.addEventListener('change', event => {
   const input = event.target;
   const today = localDate();
+  if (input.matches('[data-example-profiles]')) {
+    const show = input.checked;
+    commit(draft => showExampleProfiles(draft, show));
+    return;
+  }
+  if (input.matches('[data-list-item]')) {
+    const owner = listOwnerId;
+    const { id, listItem } = input.dataset;
+    const done = input.checked;
+    commit(draft => setListItemDone(draft, owner, id, listItem, done), done ? 'Item checked.' : 'Item unchecked.');
+    return;
+  }
   if (input.matches('[data-correction-date]')) {
     if (!input.validity.valid || !input.value) return;
     correctionDate = input.value;
@@ -397,6 +501,19 @@ main.addEventListener('submit', event => {
   const values = new FormData(form);
   const today = localDate();
   const selectedChild = childId;
+  const owner = listOwnerId;
+  if (form.dataset.form === 'list') {
+    const id = crypto.randomUUID();
+    return commit(draft => createPersonalList(draft, owner, id, values.get('title')), 'List created.');
+  }
+  if (form.dataset.form === 'list-item') {
+    const id = crypto.randomUUID();
+    return commit(draft => addListItem(draft, owner, form.dataset.id, id, values.get('label')), () => {
+      render();
+      [...main.querySelectorAll('.item-form')].find(item => item.dataset.id === form.dataset.id)?.querySelector('input').focus();
+      announce('Item added.');
+    });
+  }
   if (form.dataset.form === 'routine') {
     captureRoutine();
     const { tasks, original } = editingRoutine;
@@ -431,6 +548,7 @@ main.addEventListener('submit', event => {
 
 window.addEventListener('hashchange', () => {
   editingRoutine = undefined;
+  if (location.hash === '#family') parentTab = 'family';
   clearTimeout(noticeTimer);
   notice.textContent = '';
   render();
@@ -438,9 +556,12 @@ window.addEventListener('hashchange', () => {
   window.scrollTo(0, 0);
 });
 window.addEventListener('storage', event => {
-  if (event.key !== storageKey && event.key !== null) return;
+  if (![familyStorageKey, storageKey, null].includes(event.key)) return;
   load();
-  if (!isParent()) render();
+  if (!isParent() || event.key === familyStorageKey) {
+    if (event.key === familyStorageKey) editingRoutine = undefined;
+    render();
+  }
 });
 document.addEventListener('visibilitychange', refreshDay);
 setInterval(refreshDay, 15000);

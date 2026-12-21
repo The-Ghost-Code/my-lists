@@ -75,12 +75,13 @@ main { max-width: 1160px; min-height: 65vh; margin: auto; padding: 24px 32px 56p
 .date-line { display: flex; gap: 9px; align-items: center; color: var(--muted); font-size: 1rem; font-weight: 850; }
 .date-line .icon { color: var(--purple); }
 .child-picker {
-  flex: none; display: flex; gap: 4px; align-items: center; border-radius: 30px;
+  flex: 0 1 auto; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; border-radius: 24px;
   background: #f0ebe4; padding: 4px;
 }
 .child-picker button {
   display: flex; gap: 8px; align-items: center; min-height: 44px; padding: 3px 14px 3px 5px;
   border: 1px solid transparent; border-radius: 24px; background: transparent; color: #574c64;
+  max-width: 100%; overflow-wrap: anywhere; text-align: left;
 }
 .child-picker button[aria-pressed=true] {
   background: #fffefa; color: var(--ink); border-color: #eae3dc; box-shadow: 0 2px 4px #3c2a1612;
@@ -92,6 +93,8 @@ main { max-width: 1160px; min-height: 65vh; margin: auto; padding: 24px 32px 56p
 }
 .avatar.fox { background: #fce1c5; }
 .avatar.rabbit { background: #e8dcfa; }
+.avatar.parent { background: #f9e8cf; flex: none; }
+.avatar.child { background: #dfeee6; flex: none; }
 
 .hero {
   position: relative; isolation: isolate; display: flex; align-items: center; min-height: 238px;
@@ -202,9 +205,23 @@ main { max-width: 1160px; min-height: 65vh; margin: auto; padding: 24px 32px 56p
 .earned .day-star { color: #895c06; background: #ffedb9; }
 .earned .day-star .icon { fill: #face5d; }
 .week-message { padding-top: 12px; border-top: 1px solid #e4d9f0; color: #5b4677; font-size: .87rem; font-weight: 850; }
+.reward-amount {
+  display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  margin-top: 12px; padding: 8px 10px; background: #fffefa; color: #51357c; border-radius: 10px;
+  font-weight: 850;
+}
+.reward-amount strong { font-size: 1.16rem; font-weight: 950; }
+.setup-banner {
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px;
+  margin: -10px 0 18px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 13px;
+  background: var(--paper);
+}
+.setup-banner p, .empty-today p { color: var(--muted); }
+.empty-today p { margin: 8px 0 13px; }
 
 .parent-top { margin-top: 4px; }
 .parent-top h1 { font-size: clamp(2rem, 5vw, 3rem); }
+.parent-top h1, .panel h2 { overflow-wrap: anywhere; }
 .parent-top p { color: var(--muted); margin-top: 5px; }
 .parent-nav, .segments { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 16px; }
 .parent-nav button, .segments button {
@@ -238,7 +255,7 @@ form :is(input:not([type=checkbox]), select) {
 .spread { justify-content: space-between; }
 .button {
   display: inline-flex; justify-content: center; align-items: center; gap: 7px; min-height: 44px;
-  padding: 7px 13px; border: 1px solid transparent; border-radius: 10px; text-align: center;
+  padding: 7px 13px; border: 1px solid transparent; border-radius: 10px; text-align: center; text-decoration: none;
 }
 .button.primary { color: white; background: var(--purple); }
 .button.primary:hover { background: #523787; }
@@ -263,6 +280,18 @@ form :is(input:not([type=checkbox]), select) {
 .reward-status { margin-bottom: 9px; }
 .correction-tasks { margin-top: 14px; }
 .local-note { margin-top: 18px; font-size: .82rem; }
+.people-list, .personal-items { margin: 0; padding: 0; list-style: none; }
+.person-row, .personal-items li {
+  display: flex; align-items: center; gap: 8px; margin-bottom: 7px; padding: 6px 8px;
+  border: 1px solid var(--line); border-radius: 11px;
+}
+.person-row strong, .personal-items label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.personal-items li:has(input:checked) { background: #f1f6ec; }
+.example-setting { margin-top: 8px; }
+.new-list { margin-bottom: 14px; }
+.new-list h2 { margin-bottom: 12px; }
+form:is([data-form=list], .item-form) { grid-template-columns: minmax(0, 1fr) auto; align-items: end; }
+.item-form { margin-top: 12px; }
 
 .notice {
   position: fixed; right: 22px; bottom: 22px; z-index: 4; max-width: calc(100% - 44px); padding: 10px 16px;
@@ -286,7 +315,7 @@ form :is(input:not([type=checkbox]), select) {
   #navigation a { padding: 0 7px; gap: 5px; font-size: .79rem; }
   #navigation .icon { width: 15px; }
   main { padding: 16px 14px 36px; }
-  .page-top { gap: 8px; }
+  .page-top { gap: 8px; flex-wrap: wrap; }
   .date-line { font-size: .84rem; gap: 5px; }
   .date-line .icon { width: 16px; }
   .child-picker { gap: 2px; padding: 3px; }
@@ -310,6 +339,7 @@ form :is(input:not([type=checkbox]), select) {
   .correction-form .form-grid { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 375px) {
+  .topbar { flex-wrap: wrap; }
   .page-top { flex-wrap: wrap; }
   .hero-copy { max-width: 80%; }
   .star-art { right: -35px; scale: .36; }

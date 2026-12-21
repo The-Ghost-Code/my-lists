@@ -2,6 +2,12 @@
 
 My Lists owns routines, chore assignments, completion, daily stars, and rewards. HomeHub and My Calendar can consume small read-only projections. My Kitchen owns groceries.
 
+## HomeHub family roster
+
+HomeHub owns the family name and profiles. Its Family view writes `homehub.family.v1` to browser storage, with `{version: 1, id, name, members: [{id, name, role}]}`. Profile IDs are stable and start with `person-` followed by a UUID. Roles are `parent` and `child`. A family starts with its first parent, then can add more parents and kids. My Lists reads the roster from the same origin and keys personal lists, routines and rewards by profile ID. Changing a name in HomeHub preserves that person's data in My Lists.
+
+The public Pages apps share an origin, so opening both in the same browser profile is enough. A same-origin local preview can also share the roster. Names stay in the browser. These local profiles do not grant authentication or sync across devices.
+
 ## HomeHub Today
 
 `homeHubSummary(state, today)` in `src/model.js` returns one tile payload per child. Pass the household's current local `YYYY-MM-DD`. Render the child's display name and avatar, the next unchecked task in checklist order, today's star, and the weekly star count and target. The next task is `null` when everything is done or the list is empty. Link the tile to My Lists using its deployment URL. The projection contains no task notes, reward payouts, or payment history.

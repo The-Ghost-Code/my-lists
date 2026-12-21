@@ -22,7 +22,7 @@ export const taskIcons = {
   sparkles: ['✨', 'Sparkles'],
 };
 
-export const avatars = { fox: '🦊', rabbit: '🐰' };
+export const avatars = { fox: '🦊', rabbit: '🐰', parent: '🪴', child: '🌱' };
 
 export function icon(name, className = '') {
   return `<svg class="icon ${className}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name]}</svg>`;

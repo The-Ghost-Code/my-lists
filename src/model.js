@@ -1,6 +1,7 @@
 const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const routineTypes = ['school', 'weekend'];
 const validIcons = ['shirt', 'dishes', 'tooth', 'snack', 'stuffy', 'basket', 'sparkles'];
+export const familyStorageKey = 'homehub.family.v1';
 
 export function localDate(date = new Date()) {
   const year = String(date.getFullYear()).padStart(4, '0');
@@ -54,12 +55,16 @@ export function createState() {
   school[1].detail = 'Scrape leftover food into the trash.';
   const weekend = school.slice(0, 3);
   return {
-    version: 1,
+    version: 2,
+    family: null,
+    showExamples: false,
+    personalLists: [],
     children: [
       { id: 'milo', name: 'Milo', avatar: 'fox' },
       { id: 'juniper', name: 'Juniper', avatar: 'rabbit' },
     ].map(child => ({
       ...child,
+      example: true,
       routines: { school: [{ from: '0001-01-01', tasks: school }], weekend: [{ from: '0001-01-01', tasks: weekend }] },
       goals: [{ from: '0001-01-01', target: 5, amount: 300 }],
     })),
@@ -67,6 +72,96 @@ export function createState() {
     days: {},
     rewards: {},
   };
+}
+
+export function migrateState(state) {
+  if (![1, 2].includes(state?.version) || !Array.isArray(state.children) ||
+      !Array.isArray(state.chores) || !state.days || !state.rewards) {
+    throw Error('My Lists could not read the saved data.');
+  }
+  if (state.version === 2) {
+    if (!Array.isArray(state.personalLists)) throw Error('My Lists could not read its saved lists.');
+    return state;
+  }
+  return {
+    ...state, version: 2, family: null, personalLists: [], showExamples: false,
+    children: state.children.map(child => ({ ...child, example: ['milo', 'juniper'].includes(child.id) })),
+  };
+}
+
+export function visibleChildren(state) {
+  if (!state.family) return state.children.filter(child => child.example);
+  const ids = new Set(state.family.members.filter(member => member.role === 'child').map(member => member.id));
+  return state.children.filter(child => child.example ? state.showExamples : ids.has(child.id));
+}
+
+export function familyPeople(state) {
+  return [...(state.family?.members.filter(member => member.role === 'parent') ?? []), ...visibleChildren(state)];
+}
+
+function requiredText(value, max, label) {
+  const cleaned = value.trim();
+  if (!cleaned || cleaned.length > max) throw Error(`Enter ${label} of up to ${max} characters.`);
+  return cleaned;
+}
+
+export function useFamily(state, roster) {
+  state.family = null;
+  if (roster === null) return state;
+  const { version, id, name, members } = roster;
+  if (version !== 1 || typeof id !== 'string' || !id || typeof name !== 'string' || !name ||
+      !Array.isArray(members) || !members.some(member => member?.role === 'parent') ||
+      members.some(member => !/^person-[a-f0-9-]{36}$/.test(member?.id ?? '') ||
+        typeof member.name !== 'string' || !member.name || !['parent', 'child'].includes(member.role)) ||
+      new Set(members.map(member => member.id)).size !== members.length) {
+    throw Error('My Lists could not read the HomeHub family.');
+  }
+  state.family = { id, name, members: members.map(member => ({ ...member, avatar: member.role })) };
+  for (const member of state.family.members) {
+    if (member.role !== 'child') continue;
+    const child = state.children.find(profile => profile.id === member.id);
+    if (child) child.name = member.name;
+    else state.children.push({
+      id: member.id, name: member.name, avatar: 'child',
+      routines: { school: [{ from: '0001-01-01', tasks: [] }], weekend: [{ from: '0001-01-01', tasks: [] }] },
+      goals: [{ from: '0001-01-01', target: 5, amount: null }],
+    });
+  }
+  return state;
+}
+
+export function showExampleProfiles(state, show) {
+  if (!state.family) throw Error('Set up a family first.');
+  state.showExamples = Boolean(show);
+}
+
+function listFor(state, ownerId, listId) {
+  const list = state.personalLists.find(list => list.id === listId && list.ownerId === ownerId);
+  if (!list || !familyPeople(state).some(person => person.id === ownerId)) throw Error('This list is unavailable.');
+  return list;
+}
+
+export function createPersonalList(state, ownerId, listId, title) {
+  if (!familyPeople(state).some(person => person.id === ownerId)) throw Error('Choose a list owner.');
+  if (!listId || state.personalLists.some(list => list.id === listId)) throw Error('This list already exists.');
+  state.personalLists.push({ id: listId, ownerId, title: requiredText(title, 60, 'a list name'), items: [] });
+}
+
+export function addListItem(state, ownerId, listId, itemId, label) {
+  const list = listFor(state, ownerId, listId);
+  if (!itemId || list.items.some(item => item.id === itemId)) throw Error('This item already exists.');
+  list.items.push({ id: itemId, label: requiredText(label, 100, 'an item'), done: false });
+}
+
+export function setListItemDone(state, ownerId, listId, itemId, done) {
+  const item = listFor(state, ownerId, listId).items.find(item => item.id === itemId);
+  if (!item) throw Error('This item is unavailable.');
+  item.done = Boolean(done);
+}
+
+export function removeListItem(state, ownerId, listId, itemId) {
+  const list = listFor(state, ownerId, listId);
+  list.items = list.items.filter(item => item.id !== itemId);
 }
 
 function childFor(state, id) {
@@ -216,7 +311,7 @@ export function rewardHistory(state, childId) {
 }
 
 export function homeHubSummary(state, today) {
-  return state.children.map(({ id, name, avatar }) => {
+  return visibleChildren(state).map(({ id, name, avatar }) => {
     const day = dayView(state, id, today);
     const week = weekView(state, id, today, today);
     const next = [...day.routine, ...day.extras].find(task => !task.done);
@@ -228,7 +323,8 @@ export function homeHubSummary(state, today) {
 }
 
 export function calendarChores(state) {
-  return state.chores.filter(chore => chore.dueDate).map(chore => ({
+  const children = new Set(visibleChildren(state).map(child => child.id));
+  return state.chores.filter(chore => chore.dueDate && children.has(chore.childId)).map(chore => ({
     id: `my-lists:${chore.id}`, childId: chore.childId, date: chore.dueDate, title: chore.label,
     completed: state.days[dayKey(chore.childId, chore.dueDate)]?.completed.includes(chore.id) ?? false,
   }));
