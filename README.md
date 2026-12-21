@@ -1,0 +1,29 @@
+# My Lists
+
+My Lists is a standalone family routine and chore app. Milo and Juniper are fictional profiles. Each child has a Today checklist and a weekly star card. Parent view holds routines, one-time chores, day corrections, reward settings, and payment history.
+
+## Run locally
+
+Use Node.js 20 or later. The app and its tests have no package dependencies.
+
+```sh
+npm start
+npm test
+```
+
+Open [My Lists on localhost](http://localhost:4174). Serve the contents of `src/` from an HTTPS static host for independent deployment. The included server is for local use. On a trusted host, the service worker caches the app shell for offline use after the first visit.
+
+## GitHub Pages
+
+Set the repository's Pages source to **GitHub Actions**. The included workflow runs the tests on each push to `main` and then publishes only `src/`. The hosted site starts with fictional profiles and saves changes in each visitor's browser.
+
+## How the local version works
+
+- The browser's local date determines Today. School-day routines run Monday through Friday and weekend routines run Saturday and Sunday. A routine is preserved for a day once that day has recorded activity. Update an individual past day in **Stars & rewards**.
+- Mark the tasks that count toward the daily star. Completing all required tasks earns one star, and unchecking any required task removes the automatic star. A day without required tasks awards no automatic star. An excused day contributes zero stars and leaves the weekly target as set.
+- Extra chores appear on their assigned date. With no explicit date they appear on the day they were assigned. Groceries and shopping lists belong in My Kitchen.
+- Each child's goal starts at five stars per Monday–Sunday week with an optional $3 reward. Parents may change either value. Edits affect the current week until it is approved, then take effect the following week.
+- Approval preserves the terms and star count at approval. Later corrections update the checklist and star totals while preserving the approved reward and its history. Use **Mark paid** after paying separately. My Lists records the date and does not transfer money.
+- Local data stays in the current browser profile and origin. Use the same profile to switch between Today and Parent view. The local demo has no sign-in or cross-device sync, and anyone using that browser can open Parent view. The phone layout can be used with its own local data until the shared rollout.
+
+See [integration notes](docs/INTEGRATIONS.md) for HomeHub, My Calendar, and the future household rollout.

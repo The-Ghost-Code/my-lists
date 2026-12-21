@@ -1,0 +1,454 @@
+import {
+  addDays, approveReward, assignChore, createState, dayView, formatDate, getRoutine,
+  localDate, markPaid, removeChore, rewardHistory, setCompletion, setDayStatus,
+  setGoal, updateRoutine, weekStart, weekView,
+} from './model.js';
+import { readState, saveChange, storageKey } from './store.js';
+import { avatars, icon, taskIcons } from './icons.js';
+
+const main = document.querySelector('#main');
+const navigation = document.querySelector('#navigation');
+const notice = document.querySelector('#notice');
+const currency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
+let state;
+let storageError;
+let childId = 'milo';
+let parentTab = 'routines';
+let routineType = 'school';
+let editingRoutine;
+let correctionDate = localDate();
+let selectedWeek = weekStart(correctionDate);
+let renderedDate;
+let noticeTimer;
+
+const isParent = () => location.hash === '#parents';
+const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+})[char]);
+const avatar = child => `<span class="avatar ${child.avatar}" aria-hidden="true">${avatars[child.avatar]}</span>`;
+const money = cents => currency.format(cents / 100);
+const inRange = week => `${formatDate(week.start)} – ${formatDate(week.end)}`;
+const taskIcon = task => `<span class="task-icon ${task.icon}" aria-hidden="true">${taskIcons[task.icon]?.[0] ?? '✨'}</span>`;
+const starIcon = (className = '') => icon('star', className);
+
+function load() {
+  try {
+    state = readState();
+    storageError = '';
+  } catch {
+    state = createState();
+    storageError = 'My Lists could not read its saved data. Reload to try again.';
+  }
+}
+
+function announce(message, error = false) {
+  clearTimeout(noticeTimer);
+  notice.classList.toggle('error', error);
+  notice.textContent = message;
+  noticeTimer = setTimeout(() => { notice.textContent = ''; }, 4200);
+}
+
+function childPicker() {
+  return `<div class="child-picker" role="group" aria-label="Choose a child">${state.children.map(child =>
+    `<button type="button" data-action="child" data-id="${child.id}" aria-pressed="${child.id === childId}">${avatar(child)}<span>${escape(child.name)}</span></button>`
+  ).join('')}</div>`;
+}
+
+function taskRow(task, date, correction = false) {
+  const id = escape(task.id);
+  return `<label class="task-row ${task.done ? 'is-done' : ''}">
+    ${taskIcon(task)}
+    <span class="task-copy"><span class="task-name" id="task-${id}">${escape(task.label)}</span>${task.detail ? `<span class="task-detail" id="note-${id}">${escape(task.detail)}</span>` : ''}</span>
+    ${task.required ? `<span class="task-star" id="star-${id}">${starIcon()}<span class="sr-only">Counts toward the daily star</span></span>` : ''}
+    <input type="checkbox" data-task="${id}" data-date="${date}" data-correction="${correction}" aria-labelledby="task-${id}"
+      ${task.detail || task.required ? `aria-describedby="${[task.detail && `note-${id}`, task.required && `star-${id}`].filter(Boolean).join(' ')}"` : ''}
+      ${task.done ? 'checked' : ''}>
+  </label>`;
+}
+
+function starArt() {
+  return `<div class="star-art" aria-hidden="true">
+    <div class="orbit orbit-one"></div><div class="orbit orbit-two"></div>
+    <span class="art-sparkle sparkle-one">✦</span><span class="art-sparkle sparkle-two">✦</span>
+    <span class="art-sparkle sparkle-three">✦</span><span class="art-dot dot-one"></span><span class="art-dot dot-two"></span>
+    <div class="star-character">
+      <svg viewBox="0 0 160 153" fill="none"><path d="M72 9c3-7 13-7 16 0l17 35c1 3 4 5 7 5l40 6c8 1 11 11 5 16l-29 28c-2 2-3 5-2 8l7 39c1 8-7 13-14 10l-35-19c-3-1-5-1-8 0l-35 19c-7 3-15-2-14-10l7-39c1-3 0-6-2-8L3 71c-6-5-3-15 5-16l40-6c3 0 6-2 7-5L72 9Z" fill="#FFCF57" transform="translate(5 1) scale(.94)"/><path d="M68 29 55 55 28 59" stroke="#FFE795" stroke-width="5" stroke-linecap="round"/></svg>
+      <span class="star-eye eye-left"></span><span class="star-eye eye-right"></span>
+      <span class="star-blush blush-left"></span><span class="star-blush blush-right"></span><span class="star-smile"></span>
+    </div>
+  </div>`;
+}
+
+function weekCard(week, child) {
+  return `<section class="week-card" aria-labelledby="week-heading">
+    <div class="week-heading"><div class="week-emblem">${starIcon()}</div>
+      <div><h2 id="week-heading">My stars</h2><p>${inRange(week)}</p></div>
+    </div>
+    <div class="week-total"><strong>${week.stars}</strong> <span>/ ${week.target} stars</span></div>
+    <progress class="week-progress" value="${Math.min(week.stars, week.target)}" max="${week.target}" aria-label="${child.name}’s weekly star goal"></progress>
+    <ol class="week-days" aria-label="Stars by day">${week.days.map(day => {
+      const name = formatDate(day.date, { weekday: 'short' });
+      const status = day.star ? 'star earned' : day.status === 'excused' ? 'excused' : day.future ? 'upcoming' : 'no star';
+      return `<li ${day.star ? 'class="earned"' : ''} ${day.date === renderedDate ? 'aria-current="date"' : ''} aria-label="${name}, ${status}">
+        <span class="day-star">${day.status === 'excused' ? '–' : starIcon()}</span><span>${name}</span></li>`;
+    }).join('')}</ol>
+    <p class="week-message">${week.earned ? 'You reached your goal!' : `${week.target - week.stars} more ${week.target - week.stars === 1 ? 'star' : 'stars'} to your weekly goal!`}</p>
+  </section>`;
+}
+
+function renderToday(child, today) {
+  const day = dayView(state, child.id, today);
+  const week = weekView(state, child.id, today, today);
+  const taskCount = day.routine.length + day.extras.length;
+  const doneCount = [...day.routine, ...day.extras].filter(task => task.done).length;
+  const subheading = day.star ? 'You earned your star for today!' :
+    day.status === 'excused' ? 'Today is excused. You can still check off your tasks.' :
+    day.required ? 'Finish your star tasks to earn today’s star.' : 'Check off your tasks as you go.';
+  return `<div class="page-top">
+    <div class="date-line">${icon('today')} <span>${formatDate(today, { weekday: 'long', month: 'long', day: 'numeric' })}</span></div>
+    ${childPicker()}
+  </div>
+  <section class="hero ${day.star ? 'star-earned' : ''}">
+    <div class="hero-copy">
+      <div class="day-badge">${icon(day.type === 'school' ? 'bag' : 'sun')} ${day.type === 'school' ? 'School day' : 'Weekend'}</div>
+      <h1>Let’s do this, ${escape(child.name)}!</h1>
+      <p>${subheading}</p>
+    </div>
+    ${starArt()}
+  </section>
+  <div class="today-grid">
+    <section class="checklist" aria-labelledby="task-heading">
+      <div class="section-heading">
+        <div><h2 id="task-heading">Today’s tasks</h2><p class="task-key">${starIcon()} <span>Counts toward your daily star</span></p></div>
+        <span class="done-count">${doneCount} of ${taskCount} done</span>
+      </div>
+      <div class="task-stack">${day.routine.map(task => taskRow(task, today)).join('')}
+        ${!day.routine.length && !day.extras.length ? '<p class="empty">You have no tasks today.</p>' : ''}
+      </div>
+      ${day.extras.length ? `<h3 class="extra-heading">Extra chores</h3><div class="task-stack">${day.extras.map(task => taskRow(task, today)).join('')}</div>` : ''}
+    </section>
+    ${weekCard(week, child)}
+  </div>`;
+}
+
+const parentTabs = [
+  ['routines', 'Routines'], ['chores', 'Extra chores'], ['rewards', 'Stars & rewards'],
+];
+
+function routineFields(task, index) {
+  return `<fieldset class="routine-item" data-routine-item data-id="${escape(task.id)}">
+    <legend>Task ${index + 1}</legend>
+    <div class="form-grid routine-fields">
+      <label>Task name<input name="label" value="${escape(task.label)}" maxlength="80" required></label>
+      <label>Icon<select name="icon">${Object.entries(taskIcons).map(([id, [symbol, label]]) =>
+        `<option value="${id}" ${id === task.icon ? 'selected' : ''}>${symbol} ${label}</option>`).join('')}</select></label>
+    </div>
+    <label>Note <span class="muted">(optional)</span><input name="detail" value="${escape(task.detail)}" maxlength="120"></label>
+    <div class="form-actions spread">
+      <label class="check-field"><input name="required" type="checkbox" ${task.required ? 'checked' : ''}> Counts toward the daily star</label>
+      <button type="button" class="button quiet" data-action="remove-routine" data-index="${index}">Remove<span class="sr-only"> task ${index + 1}</span></button>
+    </div>
+  </fieldset>`;
+}
+
+function renderRoutines(today) {
+  const tasks = getRoutine(state, childId, routineType, today);
+  const heading = routineType === 'school' ? 'School-day routine' : 'Weekend routine';
+  return `<section class="panel">
+    <div class="panel-heading"><h2>Routines</h2><p>Set the tasks that appear each day. Check off which ones count toward the daily star.</p></div>
+    <div class="segments" role="group" aria-label="Routine type">
+      <button type="button" data-action="routine-type" data-id="school" aria-pressed="${routineType === 'school'}">School days</button>
+      <button type="button" data-action="routine-type" data-id="weekend" aria-pressed="${routineType === 'weekend'}">Weekend</button>
+    </div>
+    <h3>${heading}</h3>
+    ${editingRoutine ? `<form id="routine-form" data-form="routine">
+      <div class="routine-items">${editingRoutine.tasks.map(routineFields).join('')}</div>
+      <div class="form-actions">
+        <button type="button" class="button secondary" data-action="add-routine">${icon('plus')} Add task</button>
+        <button type="submit" class="button primary">Save routine</button>
+        <button type="button" class="button quiet" data-action="cancel-routine">Cancel</button>
+      </div>
+    </form>` : `
+      <ul class="parent-task-list">${tasks.map(task => `<li>${taskIcon(task)}<span><strong>${escape(task.label)}</strong>${task.detail ? `<small>${escape(task.detail)}</small>` : ''}</span>${task.required ? `<span class="task-star" aria-label="Counts toward the daily star">${starIcon()}</span>` : ''}</li>`).join('')}</ul>
+      ${tasks.length ? '' : '<p class="empty">There are no tasks in this routine.</p>'}
+      <button type="button" class="button primary" data-action="edit-routine">Edit routine</button>
+    `}
+    <p class="hint">School days are Monday–Friday. If today's checklist already has activity, routine changes apply on the next matching day.</p>
+  </section>`;
+}
+
+function renderChores(today) {
+  const chores = state.chores.filter(chore => chore.childId === childId &&
+    (chore.dueDate ?? chore.assignedOn) >= today)
+    .sort((a, b) => (a.dueDate ?? a.assignedOn).localeCompare(b.dueDate ?? b.assignedOn));
+  return `<section class="panel">
+    <div class="panel-heading"><h2>Extra chores</h2><p>Assign a one-time chore to this child.</p></div>
+    <form data-form="chore">
+      <div class="form-grid">
+        <label>Chore name<input name="label" placeholder="Put away the laundry" maxlength="80" required></label>
+        <label>Date <span class="muted">(optional)</span><input name="dueDate" type="date" min="${today}"></label>
+      </div>
+      <label>Note <span class="muted">(optional)</span><input name="detail" maxlength="120"></label>
+      <p class="hint">Leave the date blank to add the chore to Today. Choose a date to include it in the My Calendar export.</p>
+      <label class="check-field"><input type="checkbox" name="required"> Counts toward the daily star</label>
+      <button type="submit" class="button primary">${icon('plus')} Assign chore</button>
+    </form>
+    <h3>Today and upcoming</h3>
+    ${chores.length ? `<ul class="parent-task-list">${chores.map(chore => `<li>${taskIcon(chore)}
+      <span><strong>${escape(chore.label)}</strong><small>${chore.dueDate ? formatDate(chore.dueDate) : 'Today'}${chore.required ? ' · Star task' : ''}</small></span>
+      <button type="button" class="button quiet" data-action="remove-chore" data-id="${escape(chore.id)}">Remove<span class="sr-only"> ${escape(chore.label)}</span></button></li>`).join('')}</ul>`
+      : '<p class="empty">No extra chores are scheduled.</p>'}
+  </section>`;
+}
+
+function rewardStatus(reward) {
+  if (reward.paidAt) return `Paid ${formatDate(localDate(new Date(reward.paidAt)))}`;
+  return reward.amount > 0 ? 'Approved · awaiting payment' : 'Approved';
+}
+
+function renderRewards(today) {
+  if (selectedWeek > today) selectedWeek = weekStart(today);
+  const current = weekView(state, childId, today, today);
+  const week = weekView(state, childId, selectedWeek, today);
+  const settings = current.reward ? weekView(state, childId, addDays(current.start, 7), today) : current;
+  const day = dayView(state, childId, correctionDate);
+  const history = rewardHistory(state, childId);
+  return `<div class="parent-grid">
+    <section class="panel">
+      <div class="panel-heading"><h2>Weekly reward</h2><p>Approve a reward once the weekly goal is reached.</p></div>
+      <div class="week-picker">
+        <button class="button secondary icon-button" type="button" data-action="previous-week" aria-label="Previous week">${icon('left')}</button>
+        <strong>${inRange(week)}, ${week.start.slice(0, 4)}</strong>
+        <button class="button secondary icon-button" type="button" data-action="next-week" aria-label="Next week" ${week.start >= current.start ? 'disabled' : ''}>${icon('right')}</button>
+      </div>
+      <p class="reward-summary">${starIcon()} <strong>${week.stars} / ${week.target} stars</strong> ${week.amount === null ? '' : `<span>· ${money(week.amount)}</span>`}</p>
+      ${week.reward ? `<p class="reward-status">${rewardStatus(week.reward)}</p>` : ''}
+      ${!week.reward && week.earned ? '<button type="button" class="button primary" data-action="approve">Approve reward</button>' : ''}
+      ${week.reward?.amount > 0 && !week.reward.paidAt ? `<button type="button" class="button primary" data-action="paid" data-id="${week.start}">Mark paid</button><p class="hint">Record payment after you’ve paid outside My Lists.</p>` : ''}
+    </section>
+    <section class="panel">
+      <div class="panel-heading"><h2>Reward settings</h2><p>${current.reward ? 'Changes apply starting next Monday.' : 'Changes apply starting this Monday.'}</p></div>
+      <form data-form="goal">
+        <div class="form-grid">
+          <label>Stars per week<input name="target" type="number" min="1" max="7" step="1" value="${settings.target}" required></label>
+          <label>USD amount <span class="muted">(optional)</span><input name="amount" type="number" min="0" max="999.99" step="0.01" inputmode="decimal" value="${settings.amount === null ? '' : (settings.amount / 100).toFixed(2)}"></label>
+        </div>
+        <button type="submit" class="button primary">Save reward settings</button>
+      </form>
+    </section>
+    <section class="panel correction-panel">
+      <div class="panel-heading"><h2>Correct a day</h2><p>Update a task, excuse the day, or award its star.</p></div>
+      <form data-form="correction" class="correction-form">
+        <div class="form-grid">
+          <label>Day<input name="date" data-correction-date type="date" value="${correctionDate}" max="${today}" required></label>
+          <label>Daily star<select name="status">
+            <option value="automatic" ${day.status === 'automatic' ? 'selected' : ''}>Use checked tasks</option>
+            <option value="excused" ${day.status === 'excused' ? 'selected' : ''}>Excused · no star</option>
+            <option value="award" ${day.status === 'award' ? 'selected' : ''}>Award a star</option>
+          </select></label>
+        </div>
+        <button type="submit" class="button primary">Save day status</button>
+      </form>
+      <div class="task-stack correction-tasks">${[...day.routine, ...day.extras].map(task => taskRow(task, correctionDate, true)).join('')}</div>
+    </section>
+    <section class="panel history-panel">
+      <div class="panel-heading"><h2>Reward history</h2><p>Approved rewards and recorded payments.</p></div>
+      ${history.length ? `<ul class="history-list">${history.map(reward => `<li>
+        <div><strong>${inRange({ start: reward.week, end: addDays(reward.week, 6) })}, ${reward.week.slice(0, 4)}</strong>
+        <p>${reward.starsAtApproval} ${reward.starsAtApproval === 1 ? 'star' : 'stars'} at approval${reward.amount === null ? '' : ` · ${money(reward.amount)}`}</p>
+        <small>${rewardStatus(reward)}</small></div>
+        ${reward.amount > 0 && !reward.paidAt && reward.week !== week.start ? `<button type="button" class="button secondary" data-action="paid" data-id="${reward.week}">Mark paid</button>` : ''}
+      </li>`).join('')}</ul>` : '<p class="empty">No rewards have been approved yet.</p>'}
+    </section>
+  </div>`;
+}
+
+function renderParent(today) {
+  const content = parentTab === 'routines' ? renderRoutines(today) :
+    parentTab === 'chores' ? renderChores(today) : renderRewards(today);
+  return `<div class="page-top parent-top"><div><h1>Parent view</h1><p>Manage routines, extra chores, and rewards.</p></div>${childPicker()}</div>
+    <nav class="parent-nav" aria-label="Parent sections">${parentTabs.map(([id, label]) =>
+      `<button type="button" data-action="parent-tab" data-id="${id}" aria-pressed="${parentTab === id}">${label}</button>`).join('')}</nav>
+    ${content}
+    <p class="local-note">Fictional profiles · Saved in this browser</p>`;
+}
+
+function render() {
+  const active = document.activeElement;
+  const focusIdentity = ['task', 'action', 'correctionDate'].find(key => active?.dataset[key] !== undefined);
+  const activeValue = active?.dataset[focusIdentity];
+  const activeId = active?.dataset.id;
+  renderedDate = localDate();
+  if (correctionDate > renderedDate) correctionDate = renderedDate;
+  const child = state.children.find(item => item.id === childId);
+  navigation.innerHTML = `<a href="#today" ${isParent() ? '' : 'aria-current="page"'}>${icon('today')} Today</a>
+    <a href="#parents" ${isParent() ? 'aria-current="page"' : ''}>${icon('settings')} Parent view</a>`;
+  main.innerHTML = storageError ? `<section class="panel"><h1>My Lists</h1><p role="alert">${storageError}</p></section>` :
+    isParent() ? renderParent(renderedDate) : renderToday(child, renderedDate);
+  if (focusIdentity && active !== document.activeElement) {
+    [...main.querySelectorAll('[data-task], [data-action], [data-correction-date]')].find(element =>
+      element.dataset[focusIdentity] === activeValue && element.dataset.id === activeId)?.focus({ preventScroll: true });
+  }
+}
+
+async function commit(change, success) {
+  try {
+    const saved = await saveChange(change);
+    state = saved.state;
+    if (typeof success === 'function') success(saved.result);
+    else {
+      render();
+      if (success) announce(success);
+    }
+  } catch (error) {
+    load();
+    if (!isParent()) render();
+    announce(error.message || 'My Lists could not save this change.', true);
+  }
+}
+
+function refreshDay() {
+  if (renderedDate !== localDate()) {
+    if (selectedWeek === weekStart(renderedDate)) selectedWeek = weekStart(localDate());
+    if (correctionDate === renderedDate) correctionDate = localDate();
+    render();
+  }
+}
+
+function captureRoutine() {
+  editingRoutine.tasks = [...main.querySelectorAll('[data-routine-item]')].map(item => ({
+    id: item.dataset.id,
+    label: item.querySelector('[name=label]').value,
+    icon: item.querySelector('[name=icon]').value,
+    detail: item.querySelector('[name=detail]').value,
+    required: item.querySelector('[name=required]').checked,
+  }));
+}
+
+main.addEventListener('click', event => {
+  const button = event.target.closest('button[data-action]');
+  if (!button) return;
+  const { action, id, index } = button.dataset;
+  const today = localDate();
+  const selectedChild = childId;
+  const time = new Date().toISOString();
+  if (action === 'child') { childId = id; editingRoutine = undefined; }
+  if (action === 'parent-tab') { parentTab = id; editingRoutine = undefined; }
+  if (action === 'routine-type') { routineType = id; editingRoutine = undefined; }
+  if (action === 'edit-routine') {
+    const tasks = getRoutine(state, childId, routineType, today);
+    editingRoutine = { tasks: structuredClone(tasks), original: JSON.stringify(tasks) };
+  }
+  if (action === 'cancel-routine') editingRoutine = undefined;
+  if (action === 'add-routine' || action === 'remove-routine') {
+    captureRoutine();
+    if (action === 'add-routine') editingRoutine.tasks.push({ id: crypto.randomUUID(), label: '', icon: 'sparkles', required: true });
+    else editingRoutine.tasks.splice(Number(index), 1);
+  }
+  if (action === 'previous-week') selectedWeek = addDays(selectedWeek, -7);
+  if (action === 'next-week') selectedWeek = addDays(selectedWeek, 7);
+  const week = selectedWeek;
+  if (action === 'approve') return commit(draft => approveReward(draft, selectedChild, week, today, time), 'Reward approved.');
+  if (action === 'paid') return commit(draft => markPaid(draft, selectedChild, id, time), 'Payment recorded.');
+  if (action === 'remove-chore') return commit(draft => removeChore(draft, selectedChild, id), 'Chore removed.');
+  render();
+  if (action === 'add-routine' || action === 'edit-routine') {
+    const fields = main.querySelectorAll('[data-routine-item] [name=label]');
+    (action === 'edit-routine' ? fields[0] : fields[fields.length - 1])?.focus();
+  }
+});
+
+main.addEventListener('change', event => {
+  const input = event.target;
+  const today = localDate();
+  if (input.matches('[data-correction-date]')) {
+    if (!input.validity.valid || !input.value) return;
+    correctionDate = input.value;
+    render();
+    return;
+  }
+  if (!input.matches('[data-task]')) return;
+  const { task, date, correction } = input.dataset;
+  if (date !== today && correction === 'false') {
+    refreshDay();
+    return;
+  }
+  const done = input.checked;
+  const selectedChild = childId;
+  commit(draft => {
+    const before = dayView(draft, selectedChild, date);
+    const wasDone = [...before.routine, ...before.extras].find(item => item.id === task)?.done;
+    setCompletion(draft, selectedChild, date, today, task, done);
+    return { earned: !before.star && dayView(draft, selectedChild, date).star, changed: done !== wasDone };
+  }, ({ earned, changed }) => {
+    render();
+    if (!changed) return;
+    if (correction === 'true') return announce('Task updated.');
+    if (!done) return announce('Task unchecked.');
+    const row = [...main.querySelectorAll('[data-task]')].find(item => item.dataset.task === task)?.closest('label');
+    if (selectedChild === childId) row?.classList.add('just-done');
+    announce(earned ? '⭐ You earned today’s star!' : '✓ Nice work!');
+  });
+});
+
+main.addEventListener('submit', event => {
+  event.preventDefault();
+  const form = event.target;
+  const values = new FormData(form);
+  const today = localDate();
+  const selectedChild = childId;
+  if (form.dataset.form === 'routine') {
+    captureRoutine();
+    const { tasks, original } = editingRoutine;
+    const type = routineType;
+    commit(draft => {
+      if (JSON.stringify(getRoutine(draft, selectedChild, type, today)) !== original) {
+        throw Error('This routine changed in another tab. Cancel and reopen the editor.');
+      }
+      updateRoutine(draft, selectedChild, type, today, tasks);
+    }, () => {
+      editingRoutine = undefined;
+      render();
+      main.querySelector('[data-action=edit-routine]')?.focus();
+      announce('Routine saved.');
+    });
+  }
+  if (form.dataset.form === 'chore') {
+    const task = {
+      id: `extra-${crypto.randomUUID()}`, icon: 'basket', label: values.get('label'),
+      detail: values.get('detail'), required: values.has('required'),
+    };
+    commit(draft => assignChore(draft, selectedChild, today, task, values.get('dueDate')), 'Chore assigned.');
+  }
+  if (form.dataset.form === 'goal') {
+    const amount = values.get('amount') === '' ? null : Math.round(Number(values.get('amount')) * 100);
+    commit(draft => setGoal(draft, selectedChild, today, Number(values.get('target')), amount), 'Reward settings saved.');
+  }
+  if (form.dataset.form === 'correction') {
+    commit(draft => setDayStatus(draft, selectedChild, values.get('date'), today, values.get('status')), 'Day status saved.');
+  }
+});
+
+window.addEventListener('hashchange', () => {
+  editingRoutine = undefined;
+  clearTimeout(noticeTimer);
+  notice.textContent = '';
+  render();
+  main.focus();
+  window.scrollTo(0, 0);
+});
+window.addEventListener('storage', event => {
+  if (event.key !== storageKey && event.key !== null) return;
+  load();
+  if (!isParent()) render();
+});
+document.addEventListener('visibilitychange', refreshDay);
+setInterval(refreshDay, 15000);
+load();
+render();
+
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch(error => console.warn('Offline shell unavailable.', error));
+  });
+}
