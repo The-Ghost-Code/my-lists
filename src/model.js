@@ -153,15 +153,74 @@ export function addListItem(state, ownerId, listId, itemId, label) {
   list.items.push({ id: itemId, label: requiredText(label, 100, 'an item'), done: false });
 }
 
-export function setListItemDone(state, ownerId, listId, itemId, done) {
-  const item = listFor(state, ownerId, listId).items.find(item => item.id === itemId);
+export function setListSchedule(state, ownerId, listId, schedule) {
+  const list = listFor(state, ownerId, listId);
+  if (schedule === null) {
+    delete list.schedule;
+    return;
+  }
+  const { repeat, start, end = '', days = [], skip = [] } = schedule;
+  dateObject(start);
+  if (end) dateObject(end);
+  if (end && end < start) throw Error('The end date must be on or after the start date.');
+  if (!['once', 'weekly', 'monthly'].includes(repeat)) throw Error('Choose a schedule.');
+  if (repeat === 'once') {
+    list.schedule = { repeat, start };
+    return;
+  }
+  const min = repeat === 'weekly' ? 0 : 1;
+  const max = repeat === 'weekly' ? 6 : 31;
+  if (!days.length || !days.every(day => Number.isInteger(day) && day >= min && day <= max)) {
+    throw Error('Choose at least one day.');
+  }
+  for (const date of skip) dateObject(date);
+  list.schedule = {
+    repeat, start, end, days: [...new Set(days)].sort((a, b) => a - b),
+    skip: [...new Set(skip)].sort(),
+  };
+}
+
+export function listDue(list, date) {
+  const schedule = list.schedule;
+  if (!schedule || date < schedule.start || (schedule.end && date > schedule.end)) return false;
+  if (schedule.repeat === 'once') return date === schedule.start;
+  if (schedule.skip.includes(date)) return false;
+  const day = dateObject(date);
+  return schedule.days.includes(schedule.repeat === 'weekly' ? day.getDay() : day.getDate());
+}
+
+export function listItems(list, date) {
+  if (!list.schedule) return list.items;
+  const completed = list.completedByDate?.[date] ?? [];
+  return list.items.map(item => ({ ...item, done: completed.includes(item.id) }));
+}
+
+export function setListItemDone(state, ownerId, listId, itemId, done, date) {
+  const list = listFor(state, ownerId, listId);
+  const item = list.items.find(item => item.id === itemId);
   if (!item) throw Error('This item is unavailable.');
-  item.done = Boolean(done);
+  if (!list.schedule) {
+    if (date) throw Error('This list’s schedule changed. Open it again.');
+    item.done = Boolean(done);
+    return;
+  }
+  if (!date || !listDue(list, date)) throw Error('This list is not scheduled for that day.');
+  list.completedByDate ??= {};
+  const completed = new Set(list.completedByDate[date]);
+  if (done) completed.add(itemId);
+  else completed.delete(itemId);
+  if (completed.size) list.completedByDate[date] = [...completed];
+  else delete list.completedByDate[date];
 }
 
 export function removeListItem(state, ownerId, listId, itemId) {
   const list = listFor(state, ownerId, listId);
   list.items = list.items.filter(item => item.id !== itemId);
+  for (const [date, ids] of Object.entries(list.completedByDate ?? {})) {
+    const remaining = ids.filter(id => id !== itemId);
+    if (remaining.length) list.completedByDate[date] = remaining;
+    else delete list.completedByDate[date];
+  }
 }
 
 function childFor(state, id) {
@@ -328,4 +387,16 @@ export function calendarChores(state) {
     id: `my-lists:${chore.id}`, childId: chore.childId, date: chore.dueDate, title: chore.label,
     completed: state.days[dayKey(chore.childId, chore.dueDate)]?.completed.includes(chore.id) ?? false,
   }));
+}
+
+export function calendarLists(state, date, sourceUrl) {
+  const people = new Map(familyPeople(state).map(person => [person.id, person.name]));
+  return state.personalLists.filter(list => people.has(list.ownerId) && listDue(list, date)).map(list => {
+    const url = new URL(sourceUrl);
+    url.hash = 'lists?' + new URLSearchParams({ list: list.id, date });
+    return {
+      id: `list-${list.id}-${date}`, sourceApp: 'my-lists', kind: 'all-day', date,
+      title: `${people.get(list.ownerId)} · ${list.title}`, sourceUrl: url.href,
+    };
+  });
 }

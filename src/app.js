@@ -1,8 +1,8 @@
 import {
   addDays, addListItem, approveReward, assignChore, createPersonalList, createState,
-  dayView, familyPeople, familyStorageKey, formatDate, getRoutine, localDate,
+  dayView, familyPeople, familyStorageKey, formatDate, getRoutine, listDue, listItems, localDate,
   markPaid, removeChore, removeListItem, rewardHistory, setCompletion, setDayStatus,
-  setGoal, setListItemDone, showExampleProfiles, updateRoutine,
+  setGoal, setListItemDone, setListSchedule, showExampleProfiles, updateRoutine,
   visibleChildren, weekStart, weekView,
 } from './model.js';
 import { readState, saveChange, storageKey } from './store.js';
@@ -11,21 +11,24 @@ import { avatars, icon, taskIcons } from './icons.js';
 const main = document.querySelector('#main');
 const navigation = document.querySelector('#navigation');
 const notice = document.querySelector('#notice');
+const scheduleDialog = document.querySelector('#schedule');
 const currency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 let state;
 let storageError;
 let childId = 'milo';
 let listOwnerId;
+let listDate;
+let linkedListId;
 let parentTab = location.hash === '#family' ? 'family' : 'routines';
 let routineType = 'school';
 let editingRoutine;
-let correctionDate = localDate();
+let correctionDate = todayInBrowser();
 let selectedWeek = weekStart(correctionDate);
 let renderedDate;
 let noticeTimer;
 
 const isParent = () => ['#parents', '#family'].includes(location.hash);
-const isLists = () => location.hash === '#lists';
+const isLists = () => location.hash.split('?')[0] === '#lists';
 const homeHubFamilyUrl = location.pathname.startsWith('/lists/')
   ? '/?view=family'
   : 'https://the-ghost-code.github.io/home-hub-app/?view=family';
@@ -37,6 +40,23 @@ const money = cents => currency.format(cents / 100);
 const inRange = week => `${formatDate(week.start)} – ${formatDate(week.end)}`;
 const taskIcon = task => `<span class="task-icon ${task.icon}" aria-hidden="true">${taskIcons[task.icon]?.[0] ?? '✨'}</span>`;
 const starIcon = (className = '') => icon('star', className);
+
+function todayInBrowser() {
+  if (globalThis.homeHubLists) return localDate();
+  try {
+    const timeZone = localStorage.getItem('my-calendar:household-zone:v1');
+    if (timeZone) {
+      const date = new Intl.DateTimeFormat('en-CA', {
+        timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
+      }).formatToParts();
+      const fields = Object.fromEntries(date.map(part => [part.type, part.value]));
+      return `${fields.year}-${fields.month}-${fields.day}`;
+    }
+  } catch {
+    // An invalid time zone or unavailable storage leaves the device date in effect.
+  }
+  return localDate();
+}
 
 function load() {
   try {
@@ -116,12 +136,13 @@ function renderToday(child, today) {
   </section>`;
   const day = dayView(state, child.id, today);
   const week = weekView(state, child.id, today, today);
+  const scheduled = state.personalLists.filter(list => list.ownerId === child.id && listDue(list, today));
   const taskCount = day.routine.length + day.extras.length;
   const doneCount = [...day.routine, ...day.extras].filter(task => task.done).length;
   const subheading = day.star ? 'You earned your star for today!' :
     day.status === 'excused' ? 'Today is excused. You can still check off your tasks.' :
     day.required ? 'Finish your star tasks to earn today’s star.' :
-      taskCount ? 'Check off your tasks as you go.' : 'Your parent can set up your routine in Parent view.';
+      taskCount || scheduled.length ? 'Check off your tasks as you go.' : 'Your parent can set up your routine in Parent view.';
   return `<div class="page-top">
     <div class="date-line">${icon('today')} <span>${formatDate(today, { weekday: 'long', month: 'long', day: 'numeric' })}</span></div>
     ${childPicker()}
@@ -137,14 +158,19 @@ function renderToday(child, today) {
   ${state.family ? '' : '<div class="setup-banner"><div><strong>Ready for your own checklists?</strong><p>Add parents and kids to make My Lists yours.</p></div><a class="button secondary" href="#family">Set up your family</a></div>'}
   <div class="today-grid">
     <section class="checklist" aria-labelledby="task-heading">
-      <div class="section-heading">
+      ${taskCount || !scheduled.length ? `<div class="section-heading">
         <div><h2 id="task-heading">Today’s tasks</h2><p class="task-key">${starIcon()} <span>Counts toward your daily star</span></p></div>
         <span class="done-count">${doneCount} of ${taskCount} done</span>
-      </div>
+      </div>` : '<h2 id="task-heading">Today’s lists</h2>'}
       <div class="task-stack">${day.routine.map(task => taskRow(task, today)).join('')}
-        ${!day.routine.length && !day.extras.length ? '<p class="empty">You have no tasks today.</p>' : ''}
+        ${!taskCount && !scheduled.length ? '<p class="empty">You have no tasks today.</p>' : ''}
       </div>
       ${day.extras.length ? `<h3 class="extra-heading">Extra chores</h3><div class="task-stack">${day.extras.map(task => taskRow(task, today)).join('')}</div>` : ''}
+      ${scheduled.map(list => `<section class="today-list">
+        <h3 class="extra-heading">${escape(list.title)}</h3>
+        ${listCheckboxes(list, today, false)}
+        ${list.items.length ? '' : '<p class="empty">No items yet.</p>'}
+      </section>`).join('')}
     </section>
     ${weekCard(week, child)}
   </div>`;
@@ -178,8 +204,32 @@ function renderFamily() {
     </section>`;
 }
 
+function listCheckboxes(list, date, editable) {
+  const id = escape(list.id);
+  const disabled = list.schedule && (!listDue(list, date) || date > renderedDate);
+  return `<ul class="personal-items">${listItems(list, date).map(item => `<li>
+    <label class="check-field"><input type="checkbox" data-list-item="${escape(item.id)}" data-id="${id}"
+      data-date="${list.schedule ? date : ''}" ${disabled ? 'disabled' : ''} ${item.done ? 'checked' : ''}>
+      <span>${escape(item.label)}</span></label>
+    ${editable ? `<button type="button" class="button quiet icon-button" data-action="remove-list-item" data-id="${id}" data-item="${escape(item.id)}" aria-label="Remove ${escape(item.label)}">${icon('close')}</button>` : ''}
+  </li>`).join('')}</ul>`;
+}
+
+const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const weekdayNumbers = [1, 2, 3, 4, 5, 6, 0];
+
+function describeSchedule(schedule) {
+  if (!schedule) return 'No schedule';
+  if (schedule.repeat === 'once') return formatDate(schedule.start, { month: 'short', day: 'numeric', year: 'numeric' });
+  const days = schedule.repeat === 'weekly'
+    ? weekdays.filter((_, index) => schedule.days.includes(weekdayNumbers[index])).join(', ')
+    : 'Monthly on ' + schedule.days.join(', ');
+  return days + (schedule.end ? ' · Until ' + formatDate(schedule.end) : '');
+}
+
 function renderPersonalLists(person) {
   const lists = state.personalLists.filter(list => list.ownerId === person.id);
+  const date = listDate ?? renderedDate;
   return `<div class="page-top parent-top">
     <div><h1>Personal lists</h1><p>Checklists for ${escape(person.name)}.</p></div>
     ${personPicker(familyPeople(state), person.id, 'list-owner', 'Choose a list owner')}
@@ -191,21 +241,140 @@ function renderPersonalLists(person) {
       <button class="button primary" type="submit">${icon('plus')} Create list</button>
     </form>
   </section>
+  ${lists.some(list => list.schedule) ? `<div class="list-date">
+    <label>List date <input type="date" data-list-date value="${date}" required></label>
+    <button class="button secondary" type="button" data-action="list-today">Today</button>
+  </div>` : ''}
   ${lists.length ? `<div class="parent-grid personal-lists">${lists.map(list => {
     const id = escape(list.id);
-    return `<section class="panel">
-      <div class="panel-heading"><h2>${escape(list.title)}</h2>
-      <p>${list.items.filter(item => item.done).length} of ${list.items.length} items done</p></div>
-      ${list.items.length ? `<ul class="personal-items">${list.items.map(item => `<li>
-        <label class="check-field"><input type="checkbox" data-list-item="${escape(item.id)}" data-id="${id}" ${item.done ? 'checked' : ''}><span>${escape(item.label)}</span></label>
-        <button type="button" class="button quiet icon-button" data-action="remove-list-item" data-id="${id}" data-item="${escape(item.id)}" aria-label="Remove ${escape(item.label)}">${icon('close')}</button>
-      </li>`).join('')}</ul>` : ''}
+    const items = listItems(list, date);
+    const due = !list.schedule || listDue(list, date);
+    return `<section class="panel" data-list="${id}" tabindex="-1">
+      <div class="panel-heading">
+        <h2>${escape(list.title)}</h2>
+        <div class="schedule-summary"><p>${describeSchedule(list.schedule)}</p>
+          <button class="button secondary" type="button" data-action="schedule" data-id="${id}">${icon('today')} Schedule<span class="sr-only"> ${escape(list.title)}</span></button>
+        </div>
+        <p>${!due ? 'Not scheduled for this day' : date > renderedDate && list.schedule ? 'Upcoming' :
+          `${items.filter(item => item.done).length} of ${items.length} items done`}</p>
+      </div>
+      ${listCheckboxes(list, date, true)}
       <form class="item-form" data-form="list-item" data-id="${id}">
         <label>New item<input name="label" maxlength="100" required></label>
         <button class="button secondary" type="submit">${icon('plus')} Add item</button>
       </form>
     </section>`;
   }).join('')}</div>` : '<p class="empty">This person has no lists yet.</p>'}`;
+}
+
+function dayChoices(numbers, labels, selected) {
+  return numbers.map((value, index) => `<label class="day-choice">
+    <input type="checkbox" name="days" value="${value}" ${selected.includes(value) ? 'checked' : ''}>
+    <span>${labels[index]}</span>
+  </label>`).join('');
+}
+
+function openSchedule(id) {
+  const list = state.personalLists.find(item => item.id === id);
+  const schedule = list.schedule ?? { repeat: 'weekly', start: renderedDate };
+  const selected = schedule.days ?? [1, 2, 3, 4, 5];
+  const monthDays = Array.from({ length: 31 }, (_, index) => index + 1);
+  const skipped = new Set(schedule.skip ?? []);
+  scheduleDialog.innerHTML = `<form aria-labelledby="schedule-heading">
+    <h2 id="schedule-heading">Schedule ${escape(list.title)}</h2>
+    <label>Repeat<select name="repeat">
+      <option value="none">No schedule</option><option value="once">One date</option>
+      <option value="weekly">Weekly</option><option value="monthly">Monthly</option>
+    </select></label>
+    <div class="form-grid">
+      <label>Start date<input type="date" name="start" value="${schedule.start}" required></label>
+      <label>End date <span class="muted">(optional)</span><input type="date" name="end" value="${schedule.end ?? ''}"></label>
+    </div>
+    <fieldset data-repeat="weekly"><legend>Days of the week</legend>
+      <div class="day-choices">${dayChoices(weekdayNumbers, weekdays, schedule.repeat === 'weekly' ? selected : [1, 2, 3, 4, 5])}</div>
+    </fieldset>
+    <fieldset data-repeat="monthly"><legend>Days of the month</legend>
+      <div class="day-choices">${dayChoices(monthDays, monthDays, schedule.repeat === 'monthly' ? selected : [])}</div>
+      <p class="hint">Shorter months skip dates they don’t have.</p>
+    </fieldset>
+    <div class="exceptions">
+      <label>Skip a date<input type="date" name="skip"></label>
+      <button class="button secondary" type="button" data-add-skip>Add date</button>
+      <div class="skip-dates"></div>
+    </div>
+    <p class="hint">Scheduled lists appear in My Calendar and HomeHub. Each day starts with fresh checkmarks.</p>
+    <p role="alert" class="schedule-error"></p>
+    <div class="form-actions"><button type="submit" class="button primary">Save schedule</button>
+      <button type="button" class="button quiet" data-cancel>Cancel</button></div>
+  </form>`;
+  const form = scheduleDialog.querySelector('form');
+  const fields = form.elements;
+  const error = form.querySelector('[role=alert]');
+  const owner = listOwnerId;
+  function showFields() {
+    const repeat = fields.repeat.value;
+    const recurring = ['weekly', 'monthly'].includes(repeat);
+    fields.start.disabled = repeat === 'none';
+    fields.start.parentElement.hidden = fields.start.disabled;
+    fields.end.disabled = !recurring;
+    fields.end.parentElement.hidden = !recurring;
+    form.querySelector('.exceptions').hidden = !recurring;
+    for (const group of form.querySelectorAll('[data-repeat]')) {
+      group.disabled = group.hidden = group.dataset.repeat !== repeat;
+    }
+    error.textContent = '';
+  }
+  function showSkipped() {
+    form.querySelector('.skip-dates').innerHTML = [...skipped].sort().map(date =>
+      `<button class="button secondary" type="button" data-remove-skip="${date}" aria-label="Remove skipped date ${date}">${formatDate(date)} ${icon('close')}</button>`
+    ).join('');
+  }
+  fields.repeat.value = schedule.repeat;
+  fields.repeat.onchange = showFields;
+  showFields();
+  showSkipped();
+  form.querySelector('[data-cancel]').onclick = () => scheduleDialog.close();
+  form.querySelector('[data-add-skip]').onclick = () => {
+    if (!fields.skip.value) return fields.skip.focus();
+    skipped.add(fields.skip.value);
+    fields.skip.value = '';
+    showSkipped();
+  };
+  form.querySelector('.skip-dates').onclick = event => {
+    const button = event.target.closest('[data-remove-skip]');
+    if (button) {
+      skipped.delete(button.dataset.removeSkip);
+      showSkipped();
+    }
+  };
+  form.onsubmit = async event => {
+    event.preventDefault();
+    const repeat = fields.repeat.value;
+    const values = new FormData(form);
+    const next = repeat === 'none' ? null : {
+      repeat, start: fields.start.value, end: fields.end.value,
+      days: values.getAll('days').map(Number), skip: [...skipped, fields.skip.value].filter(Boolean),
+    };
+    const submit = form.querySelector('[type=submit]');
+    submit.disabled = true;
+    try {
+      const saved = await saveChange(draft => {
+        const latest = draft.personalLists.find(item => item.id === id);
+        if (JSON.stringify(latest?.schedule) !== JSON.stringify(list.schedule)) {
+          throw Error('This schedule changed in another tab. Reopen it to see the latest schedule.');
+        }
+        setListSchedule(draft, owner, id, next);
+      });
+      state = saved.state;
+      scheduleDialog.close();
+      render();
+      announce(next ? 'Schedule saved.' : 'Schedule removed.');
+    } catch (problem) {
+      error.textContent = problem.message;
+      submit.disabled = false;
+    }
+  };
+  scheduleDialog.showModal();
 }
 
 function routineFields(task, index) {
@@ -347,13 +516,27 @@ function renderParent(today) {
     <p class="local-note">${state.family ? '' : 'Example profiles · '}Saved in this browser</p>`;
 }
 
+function readListLink() {
+  listDate = undefined;
+  linkedListId = undefined;
+  if (!isLists()) return;
+  const params = new URLSearchParams(location.hash.split('?')[1]);
+  const list = state.personalLists.find(item => item.id === params.get('list'));
+  if (!list || !familyPeople(state).some(person => person.id === list.ownerId)) return;
+  listOwnerId = list.ownerId;
+  linkedListId = list.id;
+  const date = params.get('date');
+  if (/^\d{4}-\d{2}-\d{2}$/.test(date) && !Number.isNaN(Date.parse(date)) &&
+      new Date(date).toISOString().slice(0, 10) === date) listDate = date;
+}
+
 function render() {
   const active = document.activeElement;
-  const focusIdentity = ['task', 'listItem', 'action', 'correctionDate', 'exampleProfiles'].find(key => active?.dataset[key] !== undefined);
+  const focusIdentity = ['task', 'listItem', 'action', 'correctionDate', 'exampleProfiles', 'listDate'].find(key => active?.dataset[key] !== undefined);
   const activeValue = active?.dataset[focusIdentity];
   const activeId = active?.dataset.id;
   const activeItem = active?.dataset.item;
-  renderedDate = localDate();
+  renderedDate = todayInBrowser();
   if (correctionDate > renderedDate) correctionDate = renderedDate;
   const children = visibleChildren(state);
   const child = children.find(item => item.id === childId) ?? children[0];
@@ -367,9 +550,13 @@ function render() {
   main.innerHTML = storageError ? `<section class="panel"><h1>My Lists</h1><p role="alert">${storageError}</p></section>` :
     isParent() ? renderParent(renderedDate) : isLists() ? renderPersonalLists(person) : renderToday(child, renderedDate);
   if (focusIdentity && active !== document.activeElement) {
-    [...main.querySelectorAll('[data-task], [data-list-item], [data-action], [data-correction-date], [data-example-profiles]')].find(element =>
+    [...main.querySelectorAll('[data-task], [data-list-item], [data-action], [data-correction-date], [data-example-profiles], [data-list-date]')].find(element =>
       element.dataset[focusIdentity] === activeValue && element.dataset.id === activeId &&
       element.dataset.item === activeItem)?.focus({ preventScroll: true });
+  }
+  if (linkedListId && isLists()) {
+    [...main.querySelectorAll('[data-list]')].find(element => element.dataset.list === linkedListId)?.focus();
+    linkedListId = undefined;
   }
 }
 
@@ -390,9 +577,10 @@ async function commit(change, success) {
 }
 
 function refreshDay() {
-  if (renderedDate !== localDate()) {
-    if (selectedWeek === weekStart(renderedDate)) selectedWeek = weekStart(localDate());
-    if (correctionDate === renderedDate) correctionDate = localDate();
+  const today = todayInBrowser();
+  if (renderedDate !== today) {
+    if (selectedWeek === weekStart(renderedDate)) selectedWeek = weekStart(today);
+    if (correctionDate === renderedDate) correctionDate = today;
     render();
   }
 }
@@ -411,11 +599,19 @@ main.addEventListener('click', event => {
   const button = event.target.closest('button[data-action]');
   if (!button) return;
   const { action, id, index } = button.dataset;
-  const today = localDate();
+  const today = todayInBrowser();
   const selectedChild = childId;
   const time = new Date().toISOString();
   if (action === 'child') { childId = id; listOwnerId = id; editingRoutine = undefined; }
-  if (action === 'list-owner') listOwnerId = id;
+  if (action === 'list-owner') {
+    listOwnerId = id;
+    history.replaceState(null, '', '#lists');
+  }
+  if (action === 'list-today') {
+    listDate = undefined;
+    history.replaceState(null, '', '#lists');
+  }
+  if (action === 'schedule') return openSchedule(id);
   if (action === 'open-lists') {
     listOwnerId = id;
     location.hash = '#lists';
@@ -452,17 +648,25 @@ main.addEventListener('click', event => {
 
 main.addEventListener('change', event => {
   const input = event.target;
-  const today = localDate();
+  const today = todayInBrowser();
+  if (input.matches('[data-list-date]')) {
+    if (!input.validity.valid || !input.value) return;
+    listDate = input.value;
+    history.replaceState(null, '', '#lists');
+    render();
+    return;
+  }
   if (input.matches('[data-example-profiles]')) {
     const show = input.checked;
     commit(draft => showExampleProfiles(draft, show));
     return;
   }
   if (input.matches('[data-list-item]')) {
-    const owner = listOwnerId;
-    const { id, listItem } = input.dataset;
+    const owner = isLists() ? listOwnerId : childId;
+    const { id, listItem, date } = input.dataset;
+    if (date && (date > today || (!isLists() && date !== today))) return refreshDay();
     const done = input.checked;
-    commit(draft => setListItemDone(draft, owner, id, listItem, done), done ? 'Item checked.' : 'Item unchecked.');
+    commit(draft => setListItemDone(draft, owner, id, listItem, done, date), done ? '✓ Nice work!' : 'Item unchecked.');
     return;
   }
   if (input.matches('[data-correction-date]')) {
@@ -499,7 +703,7 @@ main.addEventListener('submit', event => {
   event.preventDefault();
   const form = event.target;
   const values = new FormData(form);
-  const today = localDate();
+  const today = todayInBrowser();
   const selectedChild = childId;
   const owner = listOwnerId;
   if (form.dataset.form === 'list') {
@@ -548,14 +752,19 @@ main.addEventListener('submit', event => {
 
 window.addEventListener('hashchange', () => {
   editingRoutine = undefined;
+  if (scheduleDialog.open) scheduleDialog.close();
+  readListLink();
   if (location.hash === '#family') parentTab = 'family';
   clearTimeout(noticeTimer);
   notice.textContent = '';
   render();
-  main.focus();
-  window.scrollTo(0, 0);
+  if (!document.activeElement.matches('[data-list]')) {
+    main.focus();
+    window.scrollTo(0, 0);
+  }
 });
 window.addEventListener('storage', event => {
+  if (event.key === 'my-calendar:household-zone:v1') return refreshDay();
   if (![familyStorageKey, storageKey, null].includes(event.key)) return;
   load();
   if (!isParent() || event.key === familyStorageKey) {
@@ -566,6 +775,7 @@ window.addEventListener('storage', event => {
 document.addEventListener('visibilitychange', refreshDay);
 setInterval(refreshDay, 15000);
 load();
+readListLink();
 render();
 
 if ('serviceWorker' in navigator) {
