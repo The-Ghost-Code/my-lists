@@ -1,8 +1,8 @@
 import {
-  addDays, addListItem, approveReward, assignChore, createPersonalList, createState,
+  addDays, addListItem, approveReward, assignChore, choresFor, createPersonalList, createState,
   dayView, familyPeople, familyStorageKey, formatDate, getRoutine, listDue, listItems, localDate,
   markPaid, removeChore, removeListItem, rewardHistory, setCompletion, setDayStatus,
-  setGoal, setListItemDone, setListSchedule, showExampleProfiles, updateRoutine,
+  setGoal, setListItemDone, setListSchedule, setParentChoreDone, showExampleProfiles, updateRoutine,
   visibleChildren, weekStart, weekView,
 } from './model.js';
 import { readState, saveChange, storageKey } from './store.js';
@@ -16,6 +16,9 @@ const currency = new Intl.NumberFormat('en-US', { style: 'currency', currency: '
 let state;
 let storageError;
 let childId = 'milo';
+let todayOwnerId;
+let choreOwnerId;
+let linkedChoreId;
 let listOwnerId;
 let listDate;
 let linkedListId;
@@ -27,7 +30,7 @@ let selectedWeek = weekStart(correctionDate);
 let renderedDate;
 let noticeTimer;
 
-const isParent = () => ['#parents', '#family'].includes(location.hash);
+const isParent = () => ['#parents', '#family'].includes(location.hash.split('?')[0]);
 const isLists = () => location.hash.split('?')[0] === '#lists';
 const homeHubFamilyUrl = location.pathname.startsWith('/lists/')
   ? '/?view=family'
@@ -86,6 +89,10 @@ function childPicker() {
   return personPicker(visibleChildren(state), childId, 'child', 'Choose a child');
 }
 
+function todayPicker() {
+  return personPicker(familyPeople(state), todayOwnerId, 'today-person', 'Choose a family member');
+}
+
 function taskRow(task, date, correction = false) {
   const id = escape(task.id);
   return `<label class="task-row ${task.done ? 'is-done' : ''}">
@@ -129,24 +136,43 @@ function weekCard(week, child) {
   </section>`;
 }
 
-function renderToday(child, today) {
-  if (!child) return `<section class="panel empty-today">
+function renderToday(person, today) {
+  if (!person) return `<section class="panel empty-today">
     <h1>Today</h1><p>Add a child to give them a daily checklist.</p>
     <a class="button primary" href="#family">Manage family</a>
   </section>`;
+  const scheduled = state.personalLists.filter(list => list.ownerId === person.id && listDue(list, today));
+  const dateLine = `<div class="page-top">
+    <div class="date-line">${icon('today')} <span>${formatDate(today, { weekday: 'long', month: 'long', day: 'numeric' })}</span></div>
+    ${todayPicker()}
+  </div>`;
+  const lists = scheduled.map(list => `<section class="today-list">
+    <h3 class="extra-heading">${escape(list.title)}</h3>
+    ${listCheckboxes(list, today, false)}
+    ${list.items.length ? '' : '<p class="empty">No items yet.</p>'}
+  </section>`).join('');
+  if (person.role === 'parent') {
+    const chores = choresFor(state, person.id).filter(chore => chore.date === today);
+    return `${dateLine}<section class="panel">
+      <div class="section-heading"><h1>${escape(person.name)}’s chores</h1>
+        <span class="done-count">${chores.filter(chore => chore.done).length} of ${chores.length} done</span>
+      </div>
+      <div class="task-stack">${chores.map(chore => parentChoreRow(chore, today)).join('')}</div>
+      ${chores.length ? '' : '<p class="empty">No chores assigned for today.</p>'}
+      ${lists}
+      <button type="button" class="button secondary" data-action="manage-chores">Manage chores</button>
+    </section>`;
+  }
+  const child = person;
   const day = dayView(state, child.id, today);
   const week = weekView(state, child.id, today, today);
-  const scheduled = state.personalLists.filter(list => list.ownerId === child.id && listDue(list, today));
   const taskCount = day.routine.length + day.extras.length;
   const doneCount = [...day.routine, ...day.extras].filter(task => task.done).length;
   const subheading = day.star ? 'You earned your star for today!' :
     day.status === 'excused' ? 'Today is excused. You can still check off your tasks.' :
     day.required ? 'Finish your star tasks to earn today’s star.' :
       taskCount || scheduled.length ? 'Check off your tasks as you go.' : 'Your parent can set up your routine in Parent view.';
-  return `<div class="page-top">
-    <div class="date-line">${icon('today')} <span>${formatDate(today, { weekday: 'long', month: 'long', day: 'numeric' })}</span></div>
-    ${childPicker()}
-  </div>
+  return `${dateLine}
   <section class="hero ${day.star ? 'star-earned' : ''}">
     <div class="hero-copy">
       <div class="day-badge">${icon(day.type === 'school' ? 'bag' : 'sun')} ${day.type === 'school' ? 'School day' : 'Weekend'}</div>
@@ -166,11 +192,7 @@ function renderToday(child, today) {
         ${!taskCount && !scheduled.length ? '<p class="empty">You have no tasks today.</p>' : ''}
       </div>
       ${day.extras.length ? `<h3 class="extra-heading">Extra chores</h3><div class="task-stack">${day.extras.map(task => taskRow(task, today)).join('')}</div>` : ''}
-      ${scheduled.map(list => `<section class="today-list">
-        <h3 class="extra-heading">${escape(list.title)}</h3>
-        ${listCheckboxes(list, today, false)}
-        ${list.items.length ? '' : '<p class="empty">No items yet.</p>'}
-      </section>`).join('')}
+      ${lists}
     </section>
     ${weekCard(week, child)}
   </div>`;
@@ -419,27 +441,48 @@ function renderRoutines(today) {
   </section>`;
 }
 
+function parentChoreRow(chore, today) {
+  return `<label class="task-row ${chore.done ? 'is-done' : ''}">
+    ${taskIcon(chore)}
+    <span class="task-copy"><span class="task-name">${escape(chore.label)}</span>
+      ${chore.detail ? `<span class="task-detail">${escape(chore.detail)}</span>` : ''}
+    </span>
+    <input type="checkbox" data-parent-chore="${escape(chore.id)}" data-owner="${escape(chore.parentId)}"
+      aria-label="${escape(chore.label)}" ${chore.done ? 'checked' : ''} ${chore.date > today ? 'disabled' : ''}>
+  </label>`;
+}
+
+function assignedChores(today) {
+  const chores = choresFor(state, choreOwnerId).filter(chore => chore.date >= today || chore.id === linkedChoreId);
+  return chores.length ? `<ul class="parent-task-list">${chores.map(chore => `<li data-chore="${escape(chore.id)}" tabindex="-1">
+    ${chore.parentId ? parentChoreRow(chore, today) : `${taskIcon(chore)}<span><strong>${escape(chore.label)}</strong>
+      <small>${chore.done ? 'Done · ' : ''}${chore.required ? 'Star task' : ''}</small></span>`}
+    <small>${chore.date === today ? 'Today' : formatDate(chore.date)}</small>
+    <button type="button" class="button quiet" data-action="remove-chore" data-id="${escape(chore.id)}">Remove<span class="sr-only"> ${escape(chore.label)}</span></button>
+  </li>`).join('')}</ul>` : '<p class="empty">No extra chores are scheduled.</p>';
+}
+
 function renderChores(today) {
-  const chores = state.chores.filter(chore => chore.childId === childId &&
-    (chore.dueDate ?? chore.assignedOn) >= today)
-    .sort((a, b) => (a.dueDate ?? a.assignedOn).localeCompare(b.dueDate ?? b.assignedOn));
+  const people = familyPeople(state);
+  const parent = people.find(person => person.id === choreOwnerId)?.role === 'parent';
   return `<section class="panel">
-    <div class="panel-heading"><h2>Extra chores</h2><p>Assign a one-time chore to this child.</p></div>
+    <div class="panel-heading"><h2>Extra chores</h2><p>Assign a one-time chore to a parent or child.</p></div>
+    ${state.family ? '' : `<p class="hint">Add parents in <a href="${homeHubFamilyUrl}">HomeHub Family</a> to assign them chores.</p>`}
     <form data-form="chore">
+      <label>Assign to<select name="assignee">${people.map(person =>
+        `<option value="${escape(person.id)}" ${person.id === choreOwnerId ? 'selected' : ''}>${escape(person.name)} · ${person.role === 'parent' ? 'Parent' : 'Child'}</option>`
+      ).join('')}</select></label>
       <div class="form-grid">
         <label>Chore name<input name="label" placeholder="Put away the laundry" maxlength="80" required></label>
         <label>Date <span class="muted">(optional)</span><input name="dueDate" type="date" min="${today}"></label>
       </div>
       <label>Note <span class="muted">(optional)</span><input name="detail" maxlength="120"></label>
-      <p class="hint">Leave the date blank to add the chore to Today. Choose a date to include it in the My Calendar export.</p>
-      <label class="check-field"><input type="checkbox" name="required"> Counts toward the daily star</label>
+      <p class="hint">Leave the date blank for Today only. Choose a date to show the chore in My Calendar and HomeHub’s calendar.</p>
+      <label class="check-field" data-star-option ${parent ? 'hidden' : ''}><input type="checkbox" name="required" ${parent ? 'disabled' : ''}> Counts toward the daily star</label>
       <button type="submit" class="button primary">${icon('plus')} Assign chore</button>
     </form>
     <h3>Today and upcoming</h3>
-    ${chores.length ? `<ul class="parent-task-list">${chores.map(chore => `<li>${taskIcon(chore)}
-      <span><strong>${escape(chore.label)}</strong><small>${chore.dueDate ? formatDate(chore.dueDate) : 'Today'}${chore.required ? ' · Star task' : ''}</small></span>
-      <button type="button" class="button quiet" data-action="remove-chore" data-id="${escape(chore.id)}">Remove<span class="sr-only"> ${escape(chore.label)}</span></button></li>`).join('')}</ul>`
-      : '<p class="empty">No extra chores are scheduled.</p>'}
+    <div id="assigned-chores">${assignedChores(today)}</div>
   </section>`;
 }
 
@@ -506,21 +549,31 @@ function renderRewards(today) {
 }
 
 function renderParent(today) {
-  const tab = childId ? parentTab : 'family';
+  const tab = childId || parentTab === 'chores' ? parentTab : 'family';
   const content = tab === 'family' ? renderFamily() : tab === 'routines' ? renderRoutines(today) :
     tab === 'chores' ? renderChores(today) : renderRewards(today);
-  return `<div class="page-top parent-top"><div><h1>Parent view</h1><p>Manage routines, extra chores, and rewards.</p></div>${tab === 'family' ? '' : childPicker()}</div>
+  return `<div class="page-top parent-top"><div><h1>Parent view</h1><p>Manage routines, extra chores, and rewards.</p></div>${['routines', 'rewards'].includes(tab) ? childPicker() : ''}</div>
     <nav class="parent-nav" aria-label="Parent sections">${parentTabs.map(([id, label]) =>
-      `<button type="button" data-action="parent-tab" data-id="${id}" aria-pressed="${tab === id}" ${!childId && id !== 'family' ? 'disabled' : ''}>${label}</button>`).join('')}</nav>
+      `<button type="button" data-action="parent-tab" data-id="${id}" aria-pressed="${tab === id}" ${!childId && ['routines', 'rewards'].includes(id) ? 'disabled' : ''}>${label}</button>`).join('')}</nav>
     ${content}
     <p class="local-note">${state.family ? '' : 'Example profiles · '}Saved in this browser</p>`;
 }
 
-function readListLink() {
+function readLink() {
   listDate = undefined;
   linkedListId = undefined;
-  if (!isLists()) return;
+  linkedChoreId = undefined;
   const params = new URLSearchParams(location.hash.split('?')[1]);
+  if (isParent() && params.get('tab') === 'chores') parentTab = 'chores';
+  if (isParent() && params.has('chore')) {
+    const chore = state.chores.find(item => item.id === params.get('chore') && item.parentId);
+    if (chore && familyPeople(state).some(person => person.id === chore.parentId)) {
+      parentTab = 'chores';
+      choreOwnerId = chore.parentId;
+      linkedChoreId = chore.id;
+    }
+  }
+  if (!isLists()) return;
   const list = state.personalLists.find(item => item.id === params.get('list'));
   if (!list || !familyPeople(state).some(person => person.id === list.ownerId)) return;
   listOwnerId = list.ownerId;
@@ -532,7 +585,7 @@ function readListLink() {
 
 function render() {
   const active = document.activeElement;
-  const focusIdentity = ['task', 'listItem', 'action', 'correctionDate', 'exampleProfiles', 'listDate'].find(key => active?.dataset[key] !== undefined);
+  const focusIdentity = ['task', 'parentChore', 'listItem', 'action', 'correctionDate', 'exampleProfiles', 'listDate'].find(key => active?.dataset[key] !== undefined);
   const activeValue = active?.dataset[focusIdentity];
   const activeId = active?.dataset.id;
   const activeItem = active?.dataset.item;
@@ -542,21 +595,27 @@ function render() {
   const child = children.find(item => item.id === childId) ?? children[0];
   childId = child?.id;
   const people = familyPeople(state);
+  const todayPerson = people.find(item => item.id === todayOwnerId) ?? child ?? people[0];
+  todayOwnerId = todayPerson?.id;
+  if (!people.some(item => item.id === choreOwnerId)) choreOwnerId = childId ?? people[0]?.id;
   const person = people.find(item => item.id === listOwnerId) ?? child ?? people[0];
   listOwnerId = person?.id;
   navigation.innerHTML = `<a href="#today" ${isParent() || isLists() ? '' : 'aria-current="page"'}>${icon('today')} Today</a>
     <a href="#lists" ${isLists() ? 'aria-current="page"' : ''}>${icon('list')} Lists</a>
     <a href="#parents" ${isParent() ? 'aria-current="page"' : ''}>${icon('settings')} Parent view</a>`;
   main.innerHTML = storageError ? `<section class="panel"><h1>My Lists</h1><p role="alert">${storageError}</p></section>` :
-    isParent() ? renderParent(renderedDate) : isLists() ? renderPersonalLists(person) : renderToday(child, renderedDate);
+    isParent() ? renderParent(renderedDate) : isLists() ? renderPersonalLists(person) : renderToday(todayPerson, renderedDate);
   if (focusIdentity && active !== document.activeElement) {
-    [...main.querySelectorAll('[data-task], [data-list-item], [data-action], [data-correction-date], [data-example-profiles], [data-list-date]')].find(element =>
+    [...main.querySelectorAll('[data-task], [data-parent-chore], [data-list-item], [data-action], [data-correction-date], [data-example-profiles], [data-list-date]')].find(element =>
       element.dataset[focusIdentity] === activeValue && element.dataset.id === activeId &&
       element.dataset.item === activeItem)?.focus({ preventScroll: true });
   }
   if (linkedListId && isLists()) {
     [...main.querySelectorAll('[data-list]')].find(element => element.dataset.list === linkedListId)?.focus();
     linkedListId = undefined;
+  }
+  if (linkedChoreId && isParent()) {
+    [...main.querySelectorAll('[data-chore]')].find(element => element.dataset.chore === linkedChoreId)?.focus();
   }
 }
 
@@ -602,7 +661,17 @@ main.addEventListener('click', event => {
   const today = todayInBrowser();
   const selectedChild = childId;
   const time = new Date().toISOString();
-  if (action === 'child') { childId = id; listOwnerId = id; editingRoutine = undefined; }
+  if (action === 'child' || action === 'today-person') {
+    todayOwnerId = listOwnerId = choreOwnerId = id;
+    if (visibleChildren(state).some(child => child.id === id)) childId = id;
+    editingRoutine = undefined;
+  }
+  if (action === 'manage-chores') {
+    parentTab = 'chores';
+    choreOwnerId = todayOwnerId;
+    location.hash = '#parents';
+    return;
+  }
   if (action === 'list-owner') {
     listOwnerId = id;
     history.replaceState(null, '', '#lists');
@@ -617,7 +686,12 @@ main.addEventListener('click', event => {
     location.hash = '#lists';
     return;
   }
-  if (action === 'parent-tab') { parentTab = id; editingRoutine = undefined; }
+  if (action === 'parent-tab') {
+    parentTab = id;
+    editingRoutine = undefined;
+    linkedChoreId = undefined;
+    history.replaceState(null, '', '#parents');
+  }
   if (action === 'routine-type') { routineType = id; editingRoutine = undefined; }
   if (action === 'edit-routine') {
     const tasks = getRoutine(state, childId, routineType, today);
@@ -634,7 +708,10 @@ main.addEventListener('click', event => {
   const week = selectedWeek;
   if (action === 'approve') return commit(draft => approveReward(draft, selectedChild, week, today, time), 'Reward approved.');
   if (action === 'paid') return commit(draft => markPaid(draft, selectedChild, id, time), 'Payment recorded.');
-  if (action === 'remove-chore') return commit(draft => removeChore(draft, selectedChild, id), 'Chore removed.');
+  if (action === 'remove-chore') {
+    const assignee = choreOwnerId;
+    return commit(draft => removeChore(draft, assignee, id), 'Chore removed.');
+  }
   if (action === 'remove-list-item') {
     const owner = listOwnerId;
     return commit(draft => removeListItem(draft, owner, id, button.dataset.item), 'Item removed.');
@@ -649,6 +726,21 @@ main.addEventListener('click', event => {
 main.addEventListener('change', event => {
   const input = event.target;
   const today = todayInBrowser();
+  if (input.matches('[name=assignee]')) {
+    choreOwnerId = input.value;
+    linkedChoreId = undefined;
+    history.replaceState(null, '', '#parents');
+    const parent = familyPeople(state).find(person => person.id === choreOwnerId)?.role === 'parent';
+    const option = main.querySelector('[data-star-option]');
+    option.hidden = option.firstElementChild.disabled = parent;
+    main.querySelector('#assigned-chores').innerHTML = assignedChores(today);
+    return;
+  }
+  if (input.matches('[data-parent-chore]')) {
+    const { owner, parentChore } = input.dataset;
+    const done = input.checked;
+    return commit(draft => setParentChoreDone(draft, owner, parentChore, today, done), done ? 'Chore completed.' : 'Chore unchecked.');
+  }
   if (input.matches('[data-list-date]')) {
     if (!input.validity.valid || !input.value) return;
     listDate = input.value;
@@ -662,7 +754,7 @@ main.addEventListener('change', event => {
     return;
   }
   if (input.matches('[data-list-item]')) {
-    const owner = isLists() ? listOwnerId : childId;
+    const owner = isLists() ? listOwnerId : todayOwnerId;
     const { id, listItem, date } = input.dataset;
     if (date && (date > today || (!isLists() && date !== today))) return refreshDay();
     const done = input.checked;
@@ -739,7 +831,7 @@ main.addEventListener('submit', event => {
       id: `extra-${crypto.randomUUID()}`, icon: 'basket', label: values.get('label'),
       detail: values.get('detail'), required: values.has('required'),
     };
-    commit(draft => assignChore(draft, selectedChild, today, task, values.get('dueDate')), 'Chore assigned.');
+    commit(draft => assignChore(draft, values.get('assignee'), today, task, values.get('dueDate')), 'Chore assigned.');
   }
   if (form.dataset.form === 'goal') {
     const amount = values.get('amount') === '' ? null : Math.round(Number(values.get('amount')) * 100);
@@ -753,12 +845,12 @@ main.addEventListener('submit', event => {
 window.addEventListener('hashchange', () => {
   editingRoutine = undefined;
   if (scheduleDialog.open) scheduleDialog.close();
-  readListLink();
+  readLink();
   if (location.hash === '#family') parentTab = 'family';
   clearTimeout(noticeTimer);
   notice.textContent = '';
   render();
-  if (!document.activeElement.matches('[data-list]')) {
+  if (!document.activeElement.matches('[data-list], [data-chore]')) {
     main.focus();
     window.scrollTo(0, 0);
   }
@@ -767,7 +859,7 @@ window.addEventListener('storage', event => {
   if (event.key === 'my-calendar:household-zone:v1') return refreshDay();
   if (![familyStorageKey, storageKey, null].includes(event.key)) return;
   load();
-  if (!isParent() || event.key === familyStorageKey) {
+  if (!isParent() || event.key === familyStorageKey || (parentTab === 'chores' && !main.querySelector('[data-form=chore] input:focus'))) {
     if (event.key === familyStorageKey) editingRoutine = undefined;
     render();
   }
@@ -775,7 +867,7 @@ window.addEventListener('storage', event => {
 document.addEventListener('visibilitychange', refreshDay);
 setInterval(refreshDay, 15000);
 load();
-readListLink();
+readLink();
 render();
 
 if ('serviceWorker' in navigator) {

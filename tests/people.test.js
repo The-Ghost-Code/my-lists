@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  addListItem, createPersonalList, createState, dayView, familyPeople, familyStorageKey,
-  removeListItem, setCompletion, setListItemDone, showExampleProfiles, updateRoutine, useFamily,
+  addListItem, assignChore, calendarChoreEvents, choresFor, createPersonalList, createState,
+  dayView, familyPeople, familyStorageKey, parentChoresToday, removeChore, removeListItem,
+  setCompletion, setListItemDone, setParentChoreDone, showExampleProfiles, updateRoutine, useFamily,
   visibleChildren, weekView,
 } from '../src/model.js';
 import { readState, storageKey } from '../src/store.js';
@@ -14,6 +15,46 @@ const roster = {
   version: 1, id: 'river-family', name: 'River family',
   members: [{ id: parent, name: 'Sam', role: 'parent' }, { id: child, name: 'Robin', role: 'child' }],
 };
+
+test('parent chores are individually assigned and never enter the child star ledger', () => {
+  const other = 'person-10000000-0000-4000-8000-000000000003';
+  const state = useFamily(createState(), { ...roster, members: [...roster.members, { id: other, name: 'Taylor', role: 'parent' }] });
+  const task = { id: 'extra-laundry', label: 'Fold laundry', icon: 'basket', required: true };
+  assignChore(state, parent, today, task, '');
+  assert.equal(choresFor(state, parent)[0].required, false);
+  assert.deepEqual(choresFor(state, other), []);
+  assert.throws(() => setParentChoreDone(state, other, task.id, today, true), /unavailable/);
+  setParentChoreDone(state, parent, task.id, today, true);
+  setParentChoreDone(state, parent, task.id, today, true);
+  assert.equal(choresFor(state, parent)[0].done, true);
+  assert.deepEqual(state.days, {});
+  assert.equal(dayView(state, child, today).star, false);
+  assert.deepEqual(dayView(state, child, today).extras, []);
+  setParentChoreDone(state, parent, task.id, today, false);
+  assert.equal(choresFor(state, parent)[0].done, false);
+  removeChore(state, other, task.id);
+  assert.equal(choresFor(state, parent).length, 1);
+  removeChore(state, parent, task.id);
+  assert.equal(choresFor(state, parent).length, 0);
+});
+
+test('parent chores link to the assignee and only dated chores appear in calendars', () => {
+  const state = useFamily(createState(), roster);
+  const url = 'https://example.test/my-lists/';
+  const task = { id: 'extra-laundry', label: 'Fold laundry', icon: 'basket', detail: 'Private note' };
+  assignChore(state, parent, today, task, '');
+  assignChore(state, parent, today, { ...task, id: 'extra-towels' }, '2026-12-22');
+  assert.throws(() => setParentChoreDone(state, parent, 'extra-towels', today, true), /later date/);
+  assert.deepEqual(parentChoresToday(state, today, url), [
+    { title: 'Sam · Fold laundry', done: false, sourceUrl: url + '#parents?chore=extra-laundry' },
+  ]);
+  assert.deepEqual(calendarChoreEvents(state, url), [
+    { id: 'extra-towels', title: 'Sam · Fold laundry', date: '2026-12-22', sourceApp: 'my-lists', sourceUrl: url + '#parents?chore=extra-towels', kind: 'all-day' },
+  ]);
+  useFamily(state, { ...roster, members: [{ ...roster.members[0], name: 'Sandy' }] });
+  assert.equal(calendarChoreEvents(state, url)[0].title, 'Sandy · Fold laundry');
+  assert.equal(choresFor(state, parent).length, 2);
+});
 
 test('HomeHub roster replaces the visible examples and gives kids their own routine', () => {
   const state = useFamily(createState(), roster);

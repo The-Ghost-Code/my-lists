@@ -292,20 +292,45 @@ function cleanTask(task) {
   return { id: task.id, label, detail, icon: task.icon, required: Boolean(task.required) };
 }
 
-export function assignChore(state, childId, today, task, dueDate) {
-  childFor(state, childId);
+export function assignChore(state, assigneeId, today, task, dueDate) {
+  const person = familyPeople(state).find(person => person.id === assigneeId);
+  if (!person) throw Error('Choose a family member.');
   dateObject(today);
   if (dueDate) dateObject(dueDate);
   if (dueDate && dueDate < today) throw Error('Choose today or a future date.');
   if (!task.id.startsWith('extra-') || state.chores.some(chore => chore.id === task.id)) throw Error('This chore already exists.');
-  state.chores.push({ ...cleanTask(task), childId, assignedOn: today, dueDate: dueDate || null });
+  const chore = { ...cleanTask(task), assignedOn: today, dueDate: dueDate || null };
+  if (person.role === 'parent') {
+    chore.parentId = assigneeId;
+    chore.required = false;
+    chore.completed = false;
+  } else chore.childId = assigneeId;
+  state.chores.push(chore);
 }
 
-export function removeChore(state, childId, id) {
-  const index = state.chores.findIndex(chore => chore.childId === childId && chore.id === id);
+export function choresFor(state, assigneeId) {
+  return state.chores.filter(chore => (chore.parentId ?? chore.childId) === assigneeId)
+    .map(chore => {
+      const date = chore.dueDate ?? chore.assignedOn;
+      const done = chore.parentId ? chore.completed : state.days[dayKey(assigneeId, date)]?.completed.includes(chore.id);
+      return { ...chore, date, done: Boolean(done) };
+    }).sort((a, b) => a.date.localeCompare(b.date));
+}
+
+export function setParentChoreDone(state, parentId, id, today, done) {
+  const chore = state.chores.find(item => item.parentId === parentId && item.id === id);
+  if (!chore || !state.family?.members.some(person => person.role === 'parent' && person.id === parentId)) {
+    throw Error('This parent chore is unavailable.');
+  }
+  if ((chore.dueDate ?? chore.assignedOn) > today) throw Error('This chore is scheduled for a later date.');
+  chore.completed = Boolean(done);
+}
+
+export function removeChore(state, assigneeId, id) {
+  const index = state.chores.findIndex(chore => (chore.parentId ?? chore.childId) === assigneeId && chore.id === id);
   if (index === -1) return;
   const chore = state.chores[index];
-  const record = state.days[dayKey(childId, chore.dueDate ?? chore.assignedOn)];
+  const record = chore.childId && state.days[dayKey(chore.childId, chore.dueDate ?? chore.assignedOn)];
   if (record) record.completed = record.completed.filter(taskId => taskId !== id);
   state.chores.splice(index, 1);
 }
@@ -383,10 +408,33 @@ export function homeHubSummary(state, today) {
 
 export function calendarChores(state) {
   const children = new Set(visibleChildren(state).map(child => child.id));
-  return state.chores.filter(chore => chore.dueDate && children.has(chore.childId)).map(chore => ({
+  const parents = new Map((state.family?.members ?? []).filter(person => person.role === 'parent').map(person => [person.id, person.name]));
+  return state.chores.filter(chore => chore.dueDate && (children.has(chore.childId) || parents.has(chore.parentId))).map(chore => chore.parentId ? {
+    id: `my-lists:${chore.id}`, parentId: chore.parentId, date: chore.dueDate,
+    title: `${parents.get(chore.parentId)} · ${chore.label}`.slice(0, 120), completed: chore.completed,
+  } : {
     id: `my-lists:${chore.id}`, childId: chore.childId, date: chore.dueDate, title: chore.label,
     completed: state.days[dayKey(chore.childId, chore.dueDate)]?.completed.includes(chore.id) ?? false,
-  }));
+  });
+}
+
+export function calendarChoreEvents(state, sourceUrl) {
+  return calendarChores(state).map(chore => {
+    const id = chore.id.slice('my-lists:'.length);
+    const url = new URL(sourceUrl);
+    if (chore.parentId) url.hash = 'parents?' + new URLSearchParams({ chore: id });
+    return { id, title: chore.title, date: chore.date, sourceApp: 'my-lists', sourceUrl: url.href, kind: 'all-day' };
+  });
+}
+
+export function parentChoresToday(state, today, sourceUrl) {
+  return (state.family?.members ?? []).filter(person => person.role === 'parent').flatMap(person =>
+    choresFor(state, person.id).filter(chore => chore.date === today).map(chore => {
+      const url = new URL(sourceUrl);
+      url.hash = 'parents?' + new URLSearchParams({ chore: chore.id });
+      return { title: `${person.name} · ${chore.label}`, done: chore.done, sourceUrl: url.href };
+    })
+  );
 }
 
 export function calendarLists(state, date, sourceUrl) {

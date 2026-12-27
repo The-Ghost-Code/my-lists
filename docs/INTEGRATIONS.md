@@ -28,6 +28,8 @@ The public Pages apps share an origin, so opening both in the same browser profi
 
 ## My Calendar
 
+Parent chores use `parentId` and a completion flag on the chore. Existing child chores keep `childId` and their day records. `calendarChoreEvents(state, sourceUrl)` converts explicitly dated chores to calendar v1 entries. Parent entries include the assignee's name and link to the chore in Parent view. `parentChoresToday(state, today, sourceUrl)` includes same-day assignments for the HomeHub My Lists card. Only the title, completion status and link are shared there.
+
 `calendarLists(state, date, sourceUrl)` produces one read-only, all-day v1 event per scheduled list on the requested household date. The title includes the owner's display name and list title. The ID is `list-<list-id>-<YYYY-MM-DD>` and the link opens the specific list and date in My Lists. Query each visible day rather than expanding an unbounded recurring series. Recompute on changes to `my-lists.v1` or `homehub.family.v1`. Scheduled events omit item text, completions and rewards. The model keeps checkmarks by date separately from ordinary personal list checks.
 
 `calendarChores(state)` returns explicitly dated extra chores as all-day entries with `id`, `childId`, `date`, `title`, and `completed`. Upsert by the stable `my-lists:<chore-id>` ID. When reconciling the full projection, remove previously imported My Lists IDs that are absent. Keep the date as a local calendar date string through display and filtering. Recurring routines and undated one-time chores stay in My Lists.

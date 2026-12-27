@@ -267,12 +267,19 @@ form :is(input:not([type=checkbox]), select) {
 .empty { padding: 12px 0; }
 .hint { font-size: .87rem; }
 .panel > .hint { margin-top: 12px; }
+.panel > .hint + form { margin-top: 12px; }
 .parent-task-list, .history-list { list-style: none; display: grid; gap: 7px; margin: 0 0 12px; padding: 0; }
 .parent-task-list li, .history-list li {
   display: flex; align-items: center; gap: 9px; border: 1px solid var(--line); border-radius: 12px; padding: 8px;
 }
 .parent-task-list li > span:nth-child(2), .history-list li > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .parent-task-list .task-icon { width: 37px; height: 37px; font-size: 19px; }
+.parent-task-list li:has(.task-row) { flex-wrap: wrap; }
+.parent-task-list .task-row { flex: 1 1 15rem; min-width: 0; border: 0; padding: 4px; }
+.parent-task-list .task-row + small { margin-left: 5px; }
+.check-field[hidden] { display: none; }
+.panel .section-heading h1 { font-size: clamp(1.6rem, 4vw, 2.5rem); overflow-wrap: anywhere; }
+.panel .task-stack + .button { margin-top: 15px; }
 .parent-task-list small, .history-list small { display: block; margin-top: 2px; color: var(--muted); }
 .week-picker { display: flex; align-items: center; gap: 9px; justify-content: space-between; text-align: center; }
 .reward-summary { margin: 15px 0; }
