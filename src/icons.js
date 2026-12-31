@@ -20,6 +20,16 @@ export const taskIcons = {
   stuffy: ['🧸', 'Teddy bear'],
   basket: ['🧺', 'Basket'],
   sparkles: ['✨', 'Sparkles'],
+  sun: ['☀️', 'Sun'],
+  moon: ['🌙', 'Moon'],
+  bag: ['🎒', 'Backpack'],
+  bath: ['🛁', 'Bath'],
+  clean: ['🧹', 'Broom'],
+  bed: ['🛏️', 'Bed'],
+  water: ['💧', 'Water'],
+  pet: ['🐶', 'Dog'],
+  plant: ['🪴', 'Plant'],
+  list: ['📋', 'Checklist'],
 };
 
 export const avatars = { fox: '🦊', rabbit: '🐰', parent: '🪴', child: '🌱' };

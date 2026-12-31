@@ -21,6 +21,8 @@ Set the repository's Pages source to **GitHub Actions**. The included workflow r
 
 ## How the local version works
 
+- Open **Parent view → Task library** to browse kids’ and adults’ tasks, search by name, or filter by category. Use **Save** to keep a favorite, or add your own task under **Saved**. You can also select **Save for reuse** when adding a task, chore, or list item.
+- Use **Browse tasks** when editing a routine, assigning an extra chore, or filling a personal list. Select several tasks for a list or routine, or one for a chore. A saved task is a reusable copy. Removing it from Saved keeps existing assignments intact. Review which routine tasks count toward stars before saving.
 - The browser's local date determines Today. School-day routines run Monday through Friday and weekend routines run Saturday and Sunday. A routine is preserved for a day once that day has recorded activity. Update an individual past day in **Stars & rewards**.
 - Mark the tasks that count toward the daily star. Completing all required tasks earns one star, and unchecking any required task removes the automatic star. A day without required tasks awards no automatic star. An excused day contributes zero stars and leaves the weekly target as set.
 - In **Parent view → Extra chores**, choose a parent or child under **Assign to**. Everyone has a Today checklist. Parent chores have their own checkmarks and never affect stars. Leave the date blank for today only, or choose a date to show the chore on the calendars. Groceries and shopping lists belong in My Kitchen.

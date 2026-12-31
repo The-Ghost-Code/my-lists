@@ -9,6 +9,8 @@ const types = {
   'model.js': 'text/javascript; charset=utf-8',
   'store.js': 'text/javascript; charset=utf-8',
   'icons.js': 'text/javascript; charset=utf-8',
+  'tasks.js': 'text/javascript; charset=utf-8',
+  'library.js': 'text/javascript; charset=utf-8',
   'sw.js': 'text/javascript; charset=utf-8',
   'nunito.woff2': 'font/woff2',
   'font-license.txt': 'text/plain; charset=utf-8',

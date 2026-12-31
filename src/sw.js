@@ -1,7 +1,7 @@
 // Bump this version with each hosted release that changes a shell file.
-const cacheName = 'my-lists-shell-v4';
+const cacheName = 'my-lists-shell-v5';
 const shell = ['./', './index.html', './style.css', './app.js', './model.js', './store.js',
-  './icons.js', './nunito.woff2', './icon.svg', './manifest.webmanifest'];
+  './icons.js', './tasks.js', './library.js', './nunito.woff2', './icon.svg', './manifest.webmanifest'];
 const urls = new Set(shell.map(path => new URL(path, self.registration.scope).href));
 
 self.addEventListener('install', event => {

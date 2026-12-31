@@ -10,6 +10,8 @@ The public Pages apps share an origin, so opening both in the same browser profi
 
 ## HomeHub Today
 
+Open the task library from HomeHub with `#parents?tab=library` on the My Lists URL. The My Lists shell includes `tasks.js` and `library.js`. Built-in tasks are static. Custom tasks and favorites live in `savedTasks` in the existing My Lists document. Older records default to an empty collection. Keep the collection out of child, calendar and display projections.
+
 `homeHubSummary(state, today)` in `src/model.js` returns one tile payload per child. Pass the household's current local `YYYY-MM-DD`. Render the child's display name and avatar, the next unchecked task in checklist order, today's star, and the weekly star count and target. The next task is `null` when everything is done or the list is empty. Link the tile to My Lists using its deployment URL. The projection contains no task notes, reward payouts, or payment history.
 
 ```json

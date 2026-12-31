@@ -1,17 +1,19 @@
 import {
   addDays, addListItem, approveReward, assignChore, choresFor, createPersonalList, createState,
   dayView, familyPeople, familyStorageKey, formatDate, getRoutine, listDue, listItems, localDate,
-  markPaid, removeChore, removeListItem, rewardHistory, setCompletion, setDayStatus,
+  markPaid, removeChore, removeListItem, rewardHistory, saveTask, setCompletion, setDayStatus,
   setGoal, setListItemDone, setListSchedule, setParentChoreDone, showExampleProfiles, updateRoutine,
   visibleChildren, weekStart, weekView,
 } from './model.js';
 import { readState, saveChange, storageKey } from './store.js';
 import { avatars, icon, taskIcons } from './icons.js';
+import { openLibrary } from './library.js';
 
 const main = document.querySelector('#main');
 const navigation = document.querySelector('#navigation');
 const notice = document.querySelector('#notice');
 const scheduleDialog = document.querySelector('#schedule');
+const libraryDialog = document.querySelector('#library');
 const currency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 let state;
 let storageError;
@@ -281,9 +283,11 @@ function renderPersonalLists(person) {
           `${items.filter(item => item.done).length} of ${items.length} items done`}</p>
       </div>
       ${listCheckboxes(list, date, true)}
+      <button class="button secondary" type="button" data-action="library" data-target="list" data-id="${id}">${icon('list')} Browse tasks<span class="sr-only"> for ${escape(list.title)}</span></button>
       <form class="item-form" data-form="list-item" data-id="${id}">
         <label>New item<input name="label" maxlength="100" required></label>
         <button class="button secondary" type="submit">${icon('plus')} Add item</button>
+        <label class="check-field"><input type="checkbox" name="reuse"> Save for reuse</label>
       </form>
     </section>`;
   }).join('')}</div>` : '<p class="empty">This person has no lists yet.</p>'}`;
@@ -410,6 +414,7 @@ function routineFields(task, index) {
     <label>Note <span class="muted">(optional)</span><input name="detail" value="${escape(task.detail)}" maxlength="120"></label>
     <div class="form-actions spread">
       <label class="check-field"><input name="required" type="checkbox" ${task.required ? 'checked' : ''}> Counts toward the daily star</label>
+      <label class="check-field"><input name="reuse" type="checkbox" ${task.reuse ? 'checked' : ''}> Save for reuse</label>
       <button type="button" class="button quiet" data-action="remove-routine" data-index="${index}">Remove<span class="sr-only"> task ${index + 1}</span></button>
     </div>
   </fieldset>`;
@@ -426,6 +431,7 @@ function renderRoutines(today) {
     </div>
     <h3>${heading}</h3>
     ${editingRoutine ? `<form id="routine-form" data-form="routine">
+      <button type="button" class="button secondary" data-action="library" data-target="routine">${icon('list')} Browse tasks</button>
       <div class="routine-items">${editingRoutine.tasks.map(routineFields).join('')}</div>
       <div class="form-actions">
         <button type="button" class="button secondary" data-action="add-routine">${icon('plus')} Add task</button>
@@ -472,6 +478,8 @@ function renderChores(today) {
       <label>Assign to<select name="assignee">${people.map(person =>
         `<option value="${escape(person.id)}" ${person.id === choreOwnerId ? 'selected' : ''}>${escape(person.name)} · ${person.role === 'parent' ? 'Parent' : 'Child'}</option>`
       ).join('')}</select></label>
+      <button type="button" class="button secondary" data-action="library" data-target="chore">${icon('list')} Browse tasks</button>
+      <input type="hidden" name="icon" value="basket">
       <div class="form-grid">
         <label>Chore name<input name="label" placeholder="Put away the laundry" maxlength="80" required></label>
         <label>Date <span class="muted">(optional)</span><input name="dueDate" type="date" min="${today}"></label>
@@ -479,6 +487,7 @@ function renderChores(today) {
       <label>Note <span class="muted">(optional)</span><input name="detail" maxlength="120"></label>
       <p class="hint">Leave the date blank for Today only. Choose a date to show the chore in My Calendar and HomeHub’s calendar.</p>
       <label class="check-field" data-star-option ${parent ? 'hidden' : ''}><input type="checkbox" name="required" ${parent ? 'disabled' : ''}> Counts toward the daily star</label>
+      <label class="check-field"><input type="checkbox" name="reuse"> Save for reuse</label>
       <button type="submit" class="button primary">${icon('plus')} Assign chore</button>
     </form>
     <h3>Today and upcoming</h3>
@@ -554,7 +563,9 @@ function renderParent(today) {
     tab === 'chores' ? renderChores(today) : renderRewards(today);
   return `<div class="page-top parent-top"><div><h1>Parent view</h1><p>Manage routines, extra chores, and rewards.</p></div>${['routines', 'rewards'].includes(tab) ? childPicker() : ''}</div>
     <nav class="parent-nav" aria-label="Parent sections">${parentTabs.map(([id, label]) =>
-      `<button type="button" data-action="parent-tab" data-id="${id}" aria-pressed="${tab === id}" ${!childId && ['routines', 'rewards'].includes(id) ? 'disabled' : ''}>${label}</button>`).join('')}</nav>
+      `<button type="button" data-action="parent-tab" data-id="${id}" aria-pressed="${tab === id}" ${!childId && ['routines', 'rewards'].includes(id) ? 'disabled' : ''}>${label}</button>`).join('')}
+      <button type="button" data-action="library">Task library</button>
+    </nav>
     ${content}
     <p class="local-note">${state.family ? '' : 'Example profiles · '}Saved in this browser</p>`;
 }
@@ -564,7 +575,7 @@ function readLink() {
   linkedListId = undefined;
   linkedChoreId = undefined;
   const params = new URLSearchParams(location.hash.split('?')[1]);
-  if (isParent() && params.get('tab') === 'chores') parentTab = 'chores';
+  if (isParent() && ['chores', 'library'].includes(params.get('tab'))) parentTab = 'chores';
   if (isParent() && params.has('chore')) {
     const chore = state.chores.find(item => item.id === params.get('chore') && item.parentId);
     if (chore && familyPeople(state).some(person => person.id === chore.parentId)) {
@@ -619,6 +630,13 @@ function render() {
   }
 }
 
+function openLinkedLibrary() {
+  if (isParent() && new URLSearchParams(location.hash.split('?')[1]).get('tab') === 'library' && !storageError) {
+    history.replaceState(null, '', '#parents?tab=chores');
+    browseTasks('chore');
+  }
+}
+
 async function commit(change, success) {
   try {
     const saved = await saveChange(change);
@@ -651,7 +669,44 @@ function captureRoutine() {
     icon: item.querySelector('[name=icon]').value,
     detail: item.querySelector('[name=detail]').value,
     required: item.querySelector('[name=required]').checked,
+    reuse: item.querySelector('[name=reuse]').checked,
   }));
+}
+
+function browseTasks(target, listId) {
+  const owner = target === 'list' ? listOwnerId : target === 'chore' ? choreOwnerId : childId;
+  const person = familyPeople(state).find(person => person.id === owner);
+  const save = async change => {
+    state = (await saveChange(change)).state;
+  };
+  openLibrary({
+    audience: person?.role === 'parent' ? 'Adults' : 'Kids',
+    target, savedTasks: () => state.savedTasks, save,
+    async use(tasks) {
+      if (target === 'routine') {
+        captureRoutine();
+        editingRoutine.tasks.push(...tasks.map(task => ({
+          id: crypto.randomUUID(), label: task.label, detail: task.detail, icon: task.icon, required: true,
+        })));
+        render();
+        main.querySelector('#routine-form [type=submit]')?.focus();
+      } else if (target === 'chore') {
+        const form = main.querySelector('[data-form=chore]');
+        const task = tasks[0];
+        form.elements.label.value = task.label;
+        form.elements.detail.value = task.detail;
+        form.elements.icon.value = task.icon;
+        form.elements.label.focus();
+      } else if (target === 'list') {
+        const rows = tasks.map(task => ({ id: crypto.randomUUID(), label: task.label }));
+        await save(draft => {
+          for (const row of rows) addListItem(draft, owner, listId, row.id, row.label);
+        });
+        render();
+        announce(`${rows.length} ${rows.length === 1 ? 'item' : 'items'} added.`);
+      }
+    },
+  });
 }
 
 main.addEventListener('click', event => {
@@ -681,6 +736,7 @@ main.addEventListener('click', event => {
     history.replaceState(null, '', '#lists');
   }
   if (action === 'schedule') return openSchedule(id);
+  if (action === 'library') return browseTasks(button.dataset.target, id);
   if (action === 'open-lists') {
     listOwnerId = id;
     location.hash = '#lists';
@@ -804,7 +860,10 @@ main.addEventListener('submit', event => {
   }
   if (form.dataset.form === 'list-item') {
     const id = crypto.randomUUID();
-    return commit(draft => addListItem(draft, owner, form.dataset.id, id, values.get('label')), () => {
+    return commit(draft => {
+      addListItem(draft, owner, form.dataset.id, id, values.get('label'));
+      if (values.has('reuse')) saveTask(draft, { id: 'saved-' + id, label: values.get('label'), icon: 'sparkles' });
+    }, () => {
       render();
       [...main.querySelectorAll('.item-form')].find(item => item.dataset.id === form.dataset.id)?.querySelector('input').focus();
       announce('Item added.');
@@ -813,12 +872,14 @@ main.addEventListener('submit', event => {
   if (form.dataset.form === 'routine') {
     captureRoutine();
     const { tasks, original } = editingRoutine;
+    const templates = tasks.filter(task => task.reuse).map(task => ({ ...task, id: crypto.randomUUID() }));
     const type = routineType;
     commit(draft => {
       if (JSON.stringify(getRoutine(draft, selectedChild, type, today)) !== original) {
         throw Error('This routine changed in another tab. Cancel and reopen the editor.');
       }
       updateRoutine(draft, selectedChild, type, today, tasks);
+      for (const template of templates) saveTask(draft, template);
     }, () => {
       editingRoutine = undefined;
       render();
@@ -828,10 +889,13 @@ main.addEventListener('submit', event => {
   }
   if (form.dataset.form === 'chore') {
     const task = {
-      id: `extra-${crypto.randomUUID()}`, icon: 'basket', label: values.get('label'),
+      id: `extra-${crypto.randomUUID()}`, icon: values.get('icon'), label: values.get('label'),
       detail: values.get('detail'), required: values.has('required'),
     };
-    commit(draft => assignChore(draft, values.get('assignee'), today, task, values.get('dueDate')), 'Chore assigned.');
+    commit(draft => {
+      assignChore(draft, values.get('assignee'), today, task, values.get('dueDate'));
+      if (values.has('reuse')) saveTask(draft, { ...task, id: 'saved-' + task.id });
+    }, 'Chore assigned.');
   }
   if (form.dataset.form === 'goal') {
     const amount = values.get('amount') === '' ? null : Math.round(Number(values.get('amount')) * 100);
@@ -845,11 +909,13 @@ main.addEventListener('submit', event => {
 window.addEventListener('hashchange', () => {
   editingRoutine = undefined;
   if (scheduleDialog.open) scheduleDialog.close();
+  if (libraryDialog.open) libraryDialog.close();
   readLink();
   if (location.hash === '#family') parentTab = 'family';
   clearTimeout(noticeTimer);
   notice.textContent = '';
   render();
+  openLinkedLibrary();
   if (!document.activeElement.matches('[data-list], [data-chore]')) {
     main.focus();
     window.scrollTo(0, 0);
@@ -869,6 +935,7 @@ setInterval(refreshDay, 15000);
 load();
 readLink();
 render();
+openLinkedLibrary();
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {

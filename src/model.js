@@ -1,6 +1,7 @@
 const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const routineTypes = ['school', 'weekend'];
-const validIcons = ['shirt', 'dishes', 'tooth', 'snack', 'stuffy', 'basket', 'sparkles'];
+const validIcons = ['shirt', 'dishes', 'tooth', 'snack', 'stuffy', 'basket', 'sparkles',
+  'sun', 'moon', 'bag', 'bath', 'clean', 'bed', 'water', 'pet', 'plant', 'list'];
 export const familyStorageKey = 'homehub.family.v1';
 
 export function localDate(date = new Date()) {
@@ -59,6 +60,7 @@ export function createState() {
     family: null,
     showExamples: false,
     personalLists: [],
+    savedTasks: [],
     children: [
       { id: 'milo', name: 'Milo', avatar: 'fox' },
       { id: 'juniper', name: 'Juniper', avatar: 'rabbit' },
@@ -81,10 +83,12 @@ export function migrateState(state) {
   }
   if (state.version === 2) {
     if (!Array.isArray(state.personalLists)) throw Error('My Lists could not read its saved lists.');
+    state.savedTasks ??= [];
+    if (!Array.isArray(state.savedTasks)) throw Error('My Lists could not read its saved tasks.');
     return state;
   }
   return {
-    ...state, version: 2, family: null, personalLists: [], showExamples: false,
+    ...state, version: 2, family: null, personalLists: [], savedTasks: [], showExamples: false,
     children: state.children.map(child => ({ ...child, example: ['milo', 'juniper'].includes(child.id) })),
   };
 }
@@ -290,6 +294,19 @@ function cleanTask(task) {
     throw Error('Add a task name of up to 80 characters and a note of up to 120 characters.');
   }
   return { id: task.id, label, detail, icon: task.icon, required: Boolean(task.required) };
+}
+
+export function saveTask(state, task) {
+  const { id, label, detail, icon } = cleanTask(task);
+  const existing = state.savedTasks.find(item => item.label.toLowerCase() === label.toLowerCase() && item.detail === detail);
+  if (existing) return existing.id;
+  if (state.savedTasks.some(item => item.id === id)) throw Error('This task already exists.');
+  state.savedTasks.push({ id, label, detail, icon });
+  return id;
+}
+
+export function forgetTask(state, id) {
+  state.savedTasks = state.savedTasks.filter(task => task.id !== id);
 }
 
 export function assignChore(state, assigneeId, today, task, dueDate) {
